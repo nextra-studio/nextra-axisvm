@@ -59,6 +59,7 @@ Vibration and buckling: `edit {analyze:'vibration', analysis_case:'G', modes:6}`
 - After you solve an error: `memory {action:'log_mistake', text, fix}`. When the tool says "recurring mistake", do it.
 
 ## Docs (read only what you need: `query {scope:'docs', filter:'<name>'}`)
+- **One call for a task:** `query {scope:'context', filter:'<the task in words>'}` gives the matching shorthand lines, library scripts and, when the shorthand does not cover it, API members, under `max_bytes` (4000). Use it instead of several docs / api look-ups.
 - `shorthand.md`: edit grammar and examples. Read it before the first edit of a session.
 - `shorthand-more.md`: load groups and automatic combinations, member load positions, local axes, and where to go for what the shorthand does not cover.
 - `workflows.md`: recipes for a new model, checking an existing model, Rhino/DXF import, analysis and results, scripting.

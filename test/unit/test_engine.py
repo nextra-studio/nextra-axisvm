@@ -235,3 +235,21 @@ class RunChecks(unittest.TestCase):
         from nextra_axisvm.runtool import lint
         self.assertEqual(lint("n = model.Nodes.Count\nmodel.Calculation.LinearAnalysis(0)\nprint(n)"), ([], None))
         self.assertEqual(lint("def broken(:"), ([], None))     # a syntax error is left to exec's own report
+
+
+class TaskContext(unittest.TestCase):
+    """phase G1: query {scope:'context'} from the skill's own grammar (no AxisVM needed)"""
+
+    def test_rare_words_lead_and_the_budget_holds(self):
+        if not memory.skill_dir():
+            self.skipTest("no skill folder here")
+        t = memory.context("timber beam design check", 1500)
+        self.assertIn("design timber", t)
+        self.assertLessEqual(len(t), 1500 + 400)        # the budget, plus the closing hint
+        f = memory.context("two-bay steel frame with pinned feet and a slab", 4000)
+        self.assertIn("support", f)
+        self.assertIn("slab", f)
+
+    def test_needs_words(self):
+        with self.assertRaises(NxError):
+            memory.context("the a of", 1000)

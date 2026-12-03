@@ -37,6 +37,8 @@ def run(a, r):
         r.line(apidocs.search(f, a.int("limit", 12)))
     elif scope == "docs":
         memory.docs(a.str("filter") or a.str("topic"), r)
+    elif scope == "context":
+        r.line(memory.context(a.str("filter") or a.str("task"), a.int("max_bytes", 4000)))
     elif scope == "library":
         name = a.str("name")
         if name:

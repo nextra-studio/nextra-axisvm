@@ -43,9 +43,9 @@ const TOOLS = [
   },
   {
     name: "query",
-    description: "Text, cheapest first. model: summary → list (filter 'type:beam' 'l3 d1' 'section:IPE*' 'vertical' 'sel' 'bbox:…') → level:'detail'. loads: cases, loads per case (filter 'case:G'), combinations. results: case|combo, kind summary|displacements|reactions|forces|surface|design (steel/timber utilisation); combo:'envelope:uls'|'envelope:sls' = max/min with the governing combination. catalog: 'IPE 3*' | 'material C30*'. api: the open AxisVM's COM type library ('families' = the whole API by area with Nextra's route; 'family:design'; 'line load'; 'IAxisVMLoads.AddBeamDistributed'; 'RSurfaceAttr'). docs, library, status (works while AxisVM is busy; shows dialogs with a screenshot; answer:'<button>' presses it), instances.",
+    description: "Text, cheapest first. model: summary → list (filter 'type:beam' 'l3 d1' 'section:IPE*' 'vertical' 'sel' 'bbox:…') → level:'detail'. loads: cases, loads per case (filter 'case:G'), combinations. results: case|combo, kind summary|displacements|reactions|forces|surface|design (steel/timber utilisation); combo:'envelope:uls'|'envelope:sls' = max/min with the governing combination. catalog: 'IPE 3*' | 'material C30*'. api: the open AxisVM's COM type library ('families' = the whole API by area with Nextra's route; 'family:design'; 'line load'; 'IAxisVMLoads.AddBeamDistributed'; 'RSurfaceAttr'). context: one call for a task (filter: the task in words) → the matching shorthand lines, library scripts and, if needed, API members, under max_bytes. docs, library, status (works while AxisVM is busy; shows dialogs with a screenshot; answer:'<button>' presses it), instances.",
     inputSchema: { type: "object", properties: {
-      scope: { type: "string", enum: ["model", "loads", "results", "catalog", "api", "docs", "library", "status", "instances"] },
+      scope: { type: "string", enum: ["model", "loads", "results", "catalog", "api", "context", "docs", "library", "status", "instances"] },
       instance: { type: "string", description: "bind this session to the AxisVM with this file open (or pid); sticky; accepted by every tool" },
       filter: { type: "string" }, level: { type: "string", enum: ["summary", "list", "detail"] },
       case: { type: "string" }, combo: { type: "string" }, kind: { type: "string" },
