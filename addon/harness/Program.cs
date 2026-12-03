@@ -67,7 +67,17 @@ namespace NexiyHarness
                         await Task.Delay(3000);
                         var body = File.ReadAllText(jsTest);
                         await eval("window.__t = null; (async () => { const out = []; const log = (x) => out.push(String(x)); try { " + body + " ; } catch (e) { log('ERROR ' + (e && e.stack || e)); } return out.join(String.fromCharCode(10)); })().then(r => window.__t = r)");
-                        for (int i = 0; i < 3000; i++) { await Task.Delay(100); var r = await eval("window.__t"); if (r != "null") { log.AppendLine(System.Text.RegularExpressions.Regex.Unescape(r.Trim('"'))); break; } }
+                        var shots = Environment.GetEnvironmentVariable("NEXIY_HARNESS_SHOTS");    // a folder: window.__shot = 'name' takes a picture
+                        for (int i = 0; i < 3000; i++)
+                        {
+                            await Task.Delay(100);
+                            if (!string.IsNullOrEmpty(shots))
+                            {
+                                var name = (await eval("window.__shot || ''")).Trim('"');
+                                if (name.Length > 0) { await Task.Delay(400); Shot(Path.Combine(shots, name + ".png"), name.EndsWith("-ax")); await eval("window.__shot = ''"); continue; }
+                            }
+                            var r = await eval("window.__t"); if (r != "null") { log.AppendLine(System.Text.RegularExpressions.Regex.Unescape(r.Trim('"'))); break; }
+                        }
                         ok = !log.ToString().Contains("ERROR") && !log.ToString().Contains("FAIL");
                         throw new OperationCanceledException("js test done");
                     }
@@ -129,6 +139,30 @@ namespace NexiyHarness
                 main.Close();
             };
             Application.Run(main);
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+        struct RECT { public int L, T, R, B; }
+
+        /// <summary>A picture of the panel window, or with ax of AxisVM's main window (NEXTRA_AXISVM_PID), drawn by the
+        /// window itself (PrintWindow, full content), so nothing has to be in front.</summary>
+        static void Shot(string path, bool ax)
+        {
+            IntPtr h = IntPtr.Zero;
+            if (ax) { try { h = Process.GetProcessById(int.Parse(Environment.GetEnvironmentVariable("NEXTRA_AXISVM_PID"))).MainWindowHandle; } catch { } }
+            else
+            {
+                var f = typeof(PanelHost).GetField("_panel", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null);
+                h = ((Form)f.GetType().GetProperty("Window").GetValue(f)).Handle;
+            }
+            if (h == IntPtr.Zero) return;
+            RECT r; GetWindowRect(h, out r);
+            using (var bmp = new System.Drawing.Bitmap(r.R - r.L, r.B - r.T))
+            {
+                using (var g = System.Drawing.Graphics.FromImage(bmp)) { var dc = g.GetHdc(); PrintWindow(h, dc, 2); g.ReleaseHdc(dc); }
+                bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+            }
         }
 
         static bool FigureVisible()
