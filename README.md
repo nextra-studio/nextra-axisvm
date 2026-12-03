@@ -213,6 +213,10 @@ combo ULS = 1.35 G + 1.5 Q
 
 The full AxisVM COM API (204 interfaces, ~5,000 methods) is **not** turned into tools: too many tools confuse a model and cost tokens on every request. The common modelling path is one `edit`. Everything else goes through `run`, guided by `query {scope:'api'}`, which serves exact signatures from the installed version.
 
+### Inside AxisVM: the command line
+
+The Nexiy panel's **Command** mode runs the same functions without an AI model. Type a name, and the line asks for each input: points typed one at a time or clicked in a small model view, elements picked there or selected in AxisVM, and options with defaults. Every function and its inputs: [skill/nextra-axisvm/commands.md](skill/nextra-axisvm/commands.md).
+
 ### Rhino → AxisVM
 
 `skill/nextra-axisvm/rhino/rhino_export.py` runs inside Rhino 8 (with [NextraRhinoGh](https://github.com/nextra-studio/nextra-rhinogh) or Rhino's ScriptEditor). It writes the AxisBridge JSON. `edit {import:'…json'}` builds the model with the same AxisModelBuilder as the *N. Rhino Import* add-on, now running headless inside the NextraAxisVM add-on (node merging, intersections, catalog lookups, supports, releases and loads from `Ax_*` user texts, one undo step).
