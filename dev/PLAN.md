@@ -91,6 +91,11 @@ See [REPORT_FINAL_2026-12-03.md](REPORT_FINAL_2026-12-03.md): what changed, the 
 - [x] First real run: 33 of 58 right (57 %), median 0.56 s. The misses were in the AxisVM layer, for example one number copied
       into every load component, "IPE 360" read as "IPE", "200 thick" taken as 200 m, and loads put on members instead of nodes.
 - [x] After tuning that layer: tuning set 58 of 58 (OpenAI, median 0.50 s); Gemini 50 of the 51 cases its rate limit let through.
-- [ ] Held out: 3 of 6. The misses are composed requests ("another bay, same as the others", "columns on top of the
+- [x] Fresh held-out set of 28, written before it was run (Gemini, because the OpenAI key ran out of credits): 19 of 28
+      (68 %) with the host before tuning, **26 of 28 (93 %)** after it, median 0.65 s. One miss was a rate limit, the other a real
+      miss (an SLS combination). The gate (≥ 90 %, ≤ 1 s) is met on this set.
+- [ ] "Pin the slab corners" takes every node inside the slab's box; use the slab's own corner nodes, so a column foot on
+      the slab is not supported too.
+- [ ] First held-out set: 3 of 6. The misses are composed requests ("another bay, same as the others", "columns on top of the
       existing ones", "a pinned foot for the left column"). Next: a larger held-out set, written before it is run, then the gate
       (≥ 90 % held out, ≤ 1 s).
