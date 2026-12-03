@@ -8,3 +8,6 @@ test/out/
 test/_tmp/
 /.claude/
 /.codex/
+
+# Nexiy Quick (closed source, built by the private nextra-assistant-axisvm repo): never committed, never in plugin/ or the ZIPs
+addon/bin/NextraAxisVM.deps/assistant/

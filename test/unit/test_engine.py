@@ -109,6 +109,56 @@ class Ops(unittest.TestCase):
                   "combo", "select", "delete", "intersect", "arc", "move", "copy", "mirror", "design", "panel", "rigid"):
             self.assertIn(w, names)
 
+    def test_elements_with_nodes(self):
+        """elements {nodes:true} on a stand-in snapshot: boxes for lines, domains and every node; supports and selection."""
+        class Snap:
+            def __init__(self, model, loads=False):
+                self.nodes = [None, (0, 0, 0), (0, 0, 4), (6, 0, 4), (6, 0, 0)]
+                self.lines = [None, {"type": "beam", "n1": 1, "n2": 2, "sec": 1, "mat": 1},
+                              {"type": "beam", "n1": 2, "n2": 3, "sec": 1, "mat": 1},
+                              {"type": "edge", "n1": 1, "n2": 4, "sec": 0, "mat": 0}]
+                self.domains = [None, {"type": "plate", "t": 0.2, "mat": 1, "poly": [1, 2, 3, 4]}]
+                self.secs, self.mats, self.nsup = ["", "IPE 300"], ["", "S 235"], {1: [1]}
+
+            def line_info(self, i):
+                return 4.0, "vertical az0", (0, 0, 2)
+
+        class Coll:
+            def __init__(self, ids):
+                self.ids = ids
+
+            def GetSelectedItemIds(self):
+                return (self.ids, 0)
+
+        class Model:
+            Lines, Domains, Nodes = Coll([2]), Coll([]), Coll([3])
+
+        class S:
+            model = Model()
+
+        old = ops.Snapshot, ops._model_lists
+        ops.Snapshot, ops._model_lists = Snap, lambda m: {"cases": ["G"]}
+        try:
+            r = core.Reply()
+            ops.elements(S(), 100, r, True)
+            import json
+            out = json.loads(r.lines[-1])
+        finally:
+            ops.Snapshot, ops._model_lists = old
+        by = {e["h"]: e for e in out["elements"]}
+        self.assertEqual(sorted(by), ["d1", "l1", "l2", "n1", "n2", "n3", "n4"])       # the edge line is left out
+        self.assertEqual(by["l2"]["box"], [[0, 0, 4], [6, 0, 4]])
+        self.assertTrue(by["l2"]["selected"])
+        self.assertEqual(by["d1"]["box"], [[0, 0, 0], [6, 0, 4]])
+        self.assertTrue(by["n1"]["supported"] and by["n3"]["selected"])
+        self.assertNotIn("supported", by["n2"])
+        self.assertEqual(out["total"], 7)
+        self.assertEqual(out["model"], {"cases": ["G"]})
+
+    def test_box(self):
+        self.assertEqual(ops._box([(0, 0, 0), (4.123456, -1, 3)]), [[0, -1, 0], [4.1235, 0, 3]])
+        self.assertIsNone(ops._box([None, None]))
+
 
 class Arcs(unittest.TestCase):
     def test_arc_data(self):

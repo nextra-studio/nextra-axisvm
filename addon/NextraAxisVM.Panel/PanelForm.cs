@@ -101,6 +101,12 @@ namespace NextraAxisVM.Assistant
                     var dir = Path.Combine(EngineWorker.LocalDir, "panel");
                     Directory.CreateDirectory(dir);
                     File.WriteAllText(Path.Combine(dir, "panel.html"), BuiltInPage());
+                    // Quick (the decision loop) when this install has it: deps\assistant\quick.js, built by the private
+                    // nextra-assistant-axisvm repo; the page loads it when it is there. No bundle = Quick says "not in this build"
+                    var quick = Path.Combine(WebViewDeps.Folder, "assistant", "quick.js");
+                    var quickHere = Path.Combine(dir, "quick.js");
+                    try { if (File.Exists(quick)) File.Copy(quick, quickHere, true); else if (File.Exists(quickHere)) File.Delete(quickHere); }
+                    catch { }
                     _web.CoreWebView2.SetVirtualHostNameToFolderMapping("nexiy.axisvm.local", dir, CoreWebView2HostResourceAccessKind.Deny);
                     _web.CoreWebView2.Navigate("https://nexiy.axisvm.local/panel.html");
                 }

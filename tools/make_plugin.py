@@ -56,7 +56,10 @@ def addon_into(bin_dir):
     """The add-on DLL and its WebView2 files (NextraAxisVM.deps: Nexiy's panel), as setup installs them."""
     os.makedirs(bin_dir, exist_ok=True)
     shutil.copy(os.path.join(repo, "addon", "bin", "NextraAxisVM.dll"), os.path.join(bin_dir, "NextraAxisVM.dll"))
-    shutil.copytree(os.path.join(repo, "addon", "bin", "NextraAxisVM.deps"), os.path.join(bin_dir, "NextraAxisVM.deps"), dirs_exist_ok=True)
+    # assistant/ = Nexiy Quick, closed source (private nextra-assistant-axisvm build): never shipped from this public repo
+    shutil.copytree(os.path.join(repo, "addon", "bin", "NextraAxisVM.deps"), os.path.join(bin_dir, "NextraAxisVM.deps"), dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("assistant"))
+    assert not os.path.exists(os.path.join(bin_dir, "NextraAxisVM.deps", "assistant")), "closed-source assistant/ in a public build"
 
 
 def server_into(dst):

@@ -3,7 +3,8 @@
 Same shape as NextraRhinoGh's `ops`: every function says what it does, what it acts on (targets) and its values as typed
 slots (the decision chain's Slot shape), so a decision model can choose and fill them without writing code.
   {action:'list'}                        the menu + the model's units, load cases, combinations, sections, materials
-  {action:'elements', limit?}            what the assistant may target: handles with type, section, material, selected
+  {action:'elements', limit?, nodes?}    what the assistant may target: handles with type, section, material, selected and
+                                         box [[x,y,z lo],[x,y,z hi]] in m; nodes:true lists every node (else one summary)
   {action:'run', fn, args, targets}      check and run one function: one AxisVM undo step + one checkpoint
   {action:'run', calls:[{fn,args,targets}, …], atomic?}
                                          a BATCH: all calls as ONE undo step + one checkpoint. A target '$2' means what
@@ -415,7 +416,7 @@ def run(a, r):
         return list_menu(r)
     s = conn.get()
     if action == "elements":
-        return elements(s, a.int("limit", 2000), r)
+        return elements(s, a.int("limit", 2000), r, a.bool("nodes"))
     if action != "run":
         raise NxError("unknown action '%s'" % action, "action: list | elements | run")
     atomic = a.bool("atomic")
@@ -479,7 +480,14 @@ def _model_lists(m):
     return out
 
 
-def elements(s, limit, r):
+def _box(pts):
+    pts = [p for p in pts if p]
+    if not pts:
+        return None
+    return [[round(min(p[k] for p in pts), 4) for k in range(3)], [round(max(p[k] for p in pts), 4) for k in range(3)]]
+
+
+def elements(s, limit, r, nodes=False):
     snap = Snapshot(s.model, loads=False)
     sel = {}
     for pre, coll in (("l", s.model.Lines), ("d", s.model.Domains), ("n", s.model.Nodes)):
@@ -493,7 +501,9 @@ def elements(s, limit, r):
         L = snap.lines[i]
         if L["type"] == "edge":
             continue
-        e = {"h": "l%d" % i, "type": L["type"], "orient": snap.line_info(i)[1].split(" az")[0]}
+        e = {"h": "l%d" % i, "type": L["type"], "orient": snap.line_info(i)[1].split(" az")[0],
+             "box": _box([snap.nodes[L["n1"]] if L["n1"] < len(snap.nodes) else None,
+                          snap.nodes[L["n2"]] if L["n2"] < len(snap.nodes) else None])}
         if 0 < L["sec"] < len(snap.secs):
             e["sec"] = snap.secs[L["sec"]]
         if 0 < L["mat"] < len(snap.mats):
@@ -503,13 +513,24 @@ def elements(s, limit, r):
         out.append(e)
     for i in range(1, len(snap.domains)):
         D = snap.domains[i]
-        e = {"h": "d%d" % i, "type": D["type"], "t_m": round(D["t"], 4)}
+        e = {"h": "d%d" % i, "type": D["type"], "t_m": round(D["t"], 4),
+             "box": _box([snap.nodes[n] for n in D.get("poly", []) if n < len(snap.nodes)])}
         if 0 < D["mat"] < len(snap.mats):
             e["mat"] = snap.mats[D["mat"]]
         if i in sel["d"]:
             e["selected"] = True
         out.append(e)
     sup = sorted(snap.nsup)
+    if nodes:
+        for i in range(1, len(snap.nodes)):
+            e = {"h": "n%d" % i, "type": "node", "box": _box([snap.nodes[i]])}
+            if i in snap.nsup:
+                e["supported"] = True
+            if i in sel["n"]:
+                e["selected"] = True
+            out.append(e)
+        r.line(json.dumps({"total": len(out), "elements": out[:limit], "model": _model_lists(s.model)}, ensure_ascii=False))
+        return
     out.append({"h": ranges(list(range(1, len(snap.nodes))), "n") or "-", "type": "nodes", "count": len(snap.nodes) - 1,
                 "supported": ranges(sup, "n") if sup else "", "selected": ranges(sorted(sel["n"]), "n") if sel["n"] else ""})
     r.line(json.dumps({"total": len(out) - 1, "elements": out[:limit], "model": _model_lists(s.model)}, ensure_ascii=False))

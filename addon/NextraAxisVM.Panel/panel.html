@@ -152,8 +152,10 @@
   <div class="pane on" id="p-conn">
     <div class="field"><label>LLM mode uses</label><select id="cliSel"></select></div>
     <div class="hint">Your own CLI (Claude Code, Codex or Gemini CLI), signed in with your own plan. It works this AxisVM with every NextraAxisVM tool.</div>
+    <div id="qRow" hidden><div class="field"><label>Quick decides with</label><select id="qProv"><option value="openai">OpenAI (gpt-6-luna)</option><option value="gemini">Gemini (gemini-decision-1)</option><option value="jev">Jev</option></select></div>
+    <div class="hint" id="qHint">Quick: the decision API picks and fills one AxisVM function; it needs that provider's key below.</div></div>
     <hr class="sep">
-    <div class="hint" style="margin-top:0">API keys: your own, encrypted for your Windows account on this PC (never in a plain file). Quick needs a decision key (OpenAI, Jev or Gemini); voice needs OpenAI or Gemini. The panel only ever shows the last 4 characters.</div>
+    <div class="hint" style="margin-top:0">API keys: your own, encrypted for your Windows account on this PC (never in a plain file). Quick (when this build has it) needs a decision key (OpenAI, Jev or Gemini); voice needs OpenAI or Gemini. The panel only ever shows the last 4 characters.</div>
     <div id="keys"></div>
   </div>
   <div class="pane" id="p-voice">
@@ -179,7 +181,11 @@
 
   const $ = (id) => document.getElementById(id);
   const log = $('log'), t = $('t'), go = $('go');
-  let mode = 'cmd', running = 0, current = null, settings = {}, clis = [], shorthand = true;
+  let mode = 'cmd', running = 0, current = null, settings = {}, clis = [], shorthand = true, quick = null;
+  const DECIDERS = ['openai', 'gemini', 'jev'], DNAME = { openai: 'OpenAI', gemini: 'Gemini', jev: 'Jev' };
+  const hasKey = (p) => !!(settings.hints && settings.hints[p]);
+  /** the decision provider Quick uses: the one chosen in the settings, else the first with a saved key */
+  const decider = () => (DECIDERS.includes(settings.decider) ? settings.decider : DECIDERS.find(hasKey) || 'openai');
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
   const scroll = () => { log.scrollTop = log.scrollHeight; };
   const pill = (text, cls) => { $('pillText').textContent = text; $('pill').className = cls || ''; };
@@ -245,6 +251,23 @@
     } finally { current = null; busy(-1); }
   }
 
+  // ---- Quick: the decision loop (quick.js, built from the private nextra-assistant-axisvm repo; absent = not in this build)
+  async function quickAsk(text) {
+    me(text);
+    if (!quick) { card('Quick is not in this build.', { err: true }); return; }
+    const d = decider();
+    if (!hasKey(d)) { card('Quick needs a ' + DNAME[d] + ' key: Settings ▸ Connection.', { err: true }); return; }
+    busy(1); const t0 = Date.now(); go.disabled = true;
+    try {
+      const r = await quick.run(text, { decider: d });
+      const steps = [...(r.assumptions || []).map((a) => 'assumed: ' + a), ...(r.trace || []).slice(-14)];
+      card(r.text || (r.kind === 'done' ? 'Done.' : 'Nothing done.'), { err: r.kind === 'error', meta: 'Quick · ' + DNAME[d] + ' · ' + secs(t0) + (r.checkpoint ? ' · one undo step' : ''), steps, undo: !!r.checkpoint });
+      if (r.checkpoint) loadModelLists();
+      pill(r.kind === 'error' ? 'Error' : 'Ready', r.kind === 'error' ? 'err' : '');
+    } catch (e) { card('Quick failed: ' + (e && e.message || e), { err: true }); pill('Error', 'err'); }
+    finally { busy(-1); go.disabled = mode === 'quick' && !(quick && hasKey(decider())); }
+  }
+
   // ---- modes
   const MODE_TEXT = {
     cmd: { ph: 'beam 0,0,3 6,0,3 sec=IPE 300 mat=S 235', foot: 'Enter to send · Shift+Enter new line · Tab takes a suggestion · every send is one undo step' },
@@ -259,17 +282,23 @@
       c.firstChild.innerHTML = 'Command: one model change per line (shorthand); all lines are one undo step. Start typing and pick from the suggestions. For example:<br><code>use mat=S 235 sec=IPE 300<br>beam 0,0,3 6,0,3<br>support 0,0,3 6,0,3 pinned<br>case Q<br>load Q l1 qz=-5</code><br><a href="#" class="guide">The shorthand guide</a> · <a href="#" class="status">Connection</a>';
       chips.push(['Model', { tool: 'query', args: {} }], ['Analyse', { tool: 'edit', args: { analyze: 'linear' } }], ['ULS envelope', { tool: 'query', args: { scope: 'results', combo: 'envelope:uls' } }], ['Design', { tool: 'query', args: { scope: 'results', kind: 'design' } }]);
     } else if (mode === 'quick') {
-      c.firstChild.innerHTML = 'Quick is the decision API, as in NextraRhinoGh: a request in your words, the decision API picks one AxisVM function and fills it, and it runs as one undo step, with no chat model.<br><br><b>Not in this build yet.</b> The AxisVM decision chain is being made; until then use Command (shorthand) or LLM.';
+      if (!quick) c.firstChild.innerHTML = 'Quick is the decision API, as in NextraRhinoGh: a request in your words, the decision API picks one AxisVM function and fills it, and it runs as one undo step, with no chat model.<br><br><b>Not in this build yet.</b> The AxisVM decision chain is being made; until then use Command (shorthand) or LLM.';
+      else if (!hasKey(decider())) c.firstChild.innerHTML = 'Quick: a request in your words; the decision API picks one AxisVM function, fills it and runs it as one undo step, with no chat model.<br><br><b>Quick needs a decision key.</b> Save an OpenAI, Gemini or Jev key in <a href="#" class="keys">Settings ▸ Connection</a> and choose it under "Quick decides with".';
+      else {
+        c.firstChild.innerHTML = 'Quick (' + DNAME[decider()] + '): a request in your words; the decision API picks one AxisVM function, fills it and runs it as one undo step. New in this build: it may misread; check the result and Undo.';
+        chips.push(['Put an IPE 300 beam from 0,0,4 to 6,0,4', 'q'], ['Move the selected members 0.5 m up', 'q'], ['Change the beams to IPE 360', 'q']);
+      }
     } else {
       c.firstChild.innerHTML = 'LLM: your own CLI (' + (cliLabel() || 'none found') + ') works this AxisVM with every NextraAxisVM tool. Each change is an undo step.';
       chips.push(['Check the model and summarise it', null], ['Analyse and show the largest reactions', null], ['Which beams are most utilised?', null]);
     }
     if (chips.length) {
       const row = el('div', 'chips');
-      for (const [label, d] of chips) { const b = el('button', 'chip', label); b.onclick = () => d ? tool(d.tool, d.args, label) : ask(label); row.appendChild(b); }
+      for (const [label, d] of chips) { const b = el('button', 'chip', label); b.onclick = () => d === 'q' ? quickAsk(label) : d ? tool(d.tool, d.args, label) : ask(label); row.appendChild(b); }
       c.appendChild(row);
     }
     c.querySelectorAll('.guide').forEach((g) => g.onclick = (e) => { e.preventDefault(); tool('query', { scope: 'docs', filter: 'shorthand' }, 'The shorthand guide'); });
+    c.querySelectorAll('.keys').forEach((k) => k.onclick = (e) => { e.preventDefault(); $('gear').click(); });
     c.querySelectorAll('.status').forEach((s) => s.onclick = (e) => { e.preventDefault(); send('status'); });
   }
   function setMode(m, save) {
@@ -278,10 +307,10 @@
     if (save) send('assistantSet', { mode: m });
     document.querySelectorAll('.modes .seg button').forEach((b) => b.classList.toggle('on', b.dataset.m === m));
     $('mCmd').hidden = !shorthand;
-    $('modeNote').textContent = m === 'llm' ? cliLabel() : m === 'quick' ? (settings.decider || '') : '';
+    $('modeNote').textContent = m === 'llm' ? cliLabel() : m === 'quick' ? (quick ? DNAME[decider()] : '') : '';
     $('f').classList.toggle('code', m === 'cmd');
     t.placeholder = MODE_TEXT[m].ph; $('foot').textContent = MODE_TEXT[m].foot;
-    go.disabled = m === 'quick';
+    go.disabled = m === 'quick' && !(quick && hasKey(decider()));
     hideSug();
     log.innerHTML = ''; intro();
   }
@@ -387,7 +416,7 @@
     const text = t.value.trim();
     if (!text || go.disabled) return;
     t.value = ''; grow(); hideSug();
-    if (mode === 'llm') ask(text); else if (mode === 'cmd') tool('edit', { ops: text }, text);
+    if (mode === 'llm') ask(text); else if (mode === 'cmd') tool('edit', { ops: text }, text); else if (mode === 'quick') quickAsk(text);
   };
   t.addEventListener('keydown', (e) => {
     if (sugItems.length) {
@@ -401,7 +430,7 @@
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && current) { send('cliCancel', { run: current }); pill('Stopping…', 'busy'); } });
 
   // ---- settings view
-  function showView(v) { $('chatView').classList.toggle('on', v === 'chat'); $('setView').classList.toggle('on', v === 'set'); if (v === 'set') loadSettings(); else t.focus(); }
+  function showView(v) { $('chatView').classList.toggle('on', v === 'chat'); $('setView').classList.toggle('on', v === 'set'); if (v === 'set') loadSettings(); else { if (mode === 'quick') { go.disabled = !(quick && hasKey(decider())); $('modeNote').textContent = quick ? DNAME[decider()] : ''; } t.focus(); } }
   $('gear').onclick = () => showView('set');
   $('back').onclick = () => showView('chat');
   document.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => {
@@ -413,7 +442,8 @@
   function inUse() {
     $('uMode').textContent = { cmd: 'Command', quick: 'Quick', llm: 'LLM' }[mode];
     $('uLlm').textContent = cliLabel() || 'no CLI found';
-    $('uQuick').textContent = 'not in this build yet';
+    $('uQuick').textContent = !quick ? 'not in this build yet' : DNAME[decider()] + (hasKey(decider()) ? '' : ' · no key saved');
+    $('qProv').value = decider(); $('qRow').hidden = !quick;
     const v = settings.transcribe || 'off';
     $('uVoice').textContent = v === 'off' ? 'off' : (v === 'gemini' ? 'Gemini' : 'OpenAI') + ' · ' + (settings.transcribeModel || (v === 'gemini' ? 'gemini-3.5-transcribe' : 'gpt-transcribe'));
     $('uShort').textContent = shorthand ? 'on' : 'off';
@@ -452,6 +482,7 @@
     $('vModel').value = settings.transcribeModel || '';
     renderKeys(); inUse();
   }
+  $('qProv').onchange = async () => { await send('assistantSet', { decider: $('qProv').value }); settings.decider = $('qProv').value; inUse(); };
   $('cliSel').onchange = async () => { await send('assistantSet', { cli: $('cliSel').value }); settings.cli = $('cliSel').value; inUse(); };
   const saveVoice = async () => { await send('assistantSet', { transcribe: $('vProv').value, transcribe_model: $('vModel').value.trim() }); settings.transcribe = $('vProv').value; settings.transcribeModel = $('vModel').value.trim(); inUse(); };
   $('vProv').onchange = saveVoice; $('vModel').onchange = saveVoice;
@@ -493,7 +524,15 @@
   Promise.all([send('settings'), send('cliDetect'), send('tool', { tool: 'memory', args: { action: 'list' } })]).then(([s, c, m]) => {
     settings = s; clis = c.clis || [];
     shorthand = !/shorthand OFF/.test((m && m.text) || '');
-    setMode(s.mode === 'llm' ? 'llm' : 'cmd');          // Quick is not in this build: never start in it
+    setMode(s.mode === 'llm' ? 'llm' : 'cmd');          // Quick only once quick.js is there (below)
+    const qs = document.createElement('script'); qs.src = 'quick.js';
+    qs.onload = () => {
+      if (!window.NexiyQuick) return;
+      quick = window.NexiyQuick.create(send); inUse();
+      if (s.mode === 'quick') setMode('quick'); else if (mode === 'quick') setMode('quick');
+    };
+    qs.onerror = () => {};                              // not in this build: Quick says so
+    document.head.appendChild(qs);
   });
   loadModelLists();
   t.focus();
