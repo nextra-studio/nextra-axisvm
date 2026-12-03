@@ -207,7 +207,7 @@
     }
     if (opts.undo) {
       const row = el('div', 'chips'), u = el('button', 'chip', 'Undo');
-      u.onclick = () => { u.disabled = true; tool('undo', { steps: 1 }, 'Undo', false); };
+      u.onclick = () => { u.disabled = true; if (opts.onUndo) opts.onUndo(); tool('undo', { steps: 1 }, 'Undo', false); };
       row.appendChild(u); c.appendChild(row);
     }
     log.appendChild(c); scroll(); return c;
@@ -261,7 +261,7 @@
     try {
       const r = await quick.run(text, { decider: d });
       const steps = [...(r.assumptions || []).map((a) => 'assumed: ' + a), ...(r.trace || []).slice(-14)];
-      card(r.text || (r.kind === 'done' ? 'Done.' : 'Nothing done.'), { err: r.kind === 'error', meta: 'Quick · ' + DNAME[d] + ' · ' + secs(t0) + (r.checkpoint ? ' · one undo step' : ''), steps, undo: !!r.checkpoint });
+      card(r.text || (r.kind === 'done' ? 'Done.' : 'Nothing done.'), { err: r.kind === 'error', meta: 'Quick · ' + DNAME[d] + ' · ' + secs(t0) + (r.checkpoint ? ' · one undo step' : ''), steps, undo: !!r.checkpoint, onUndo: () => quick && quick.reset() });
       if (r.checkpoint) loadModelLists();
       pill(r.kind === 'error' ? 'Error' : 'Ready', r.kind === 'error' ? 'err' : '');
     } catch (e) { card('Quick failed: ' + (e && e.message || e), { err: true }); pill('Error', 'err'); }
