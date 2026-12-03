@@ -210,3 +210,28 @@ class ProjectMemory(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class RunChecks(unittest.TestCase):
+    """phase G5: checks on run code before it executes (no AxisVM needed)"""
+
+    def test_blocks_another_axisvm_and_new_model(self):
+        from nextra_axisvm.runtool import lint
+        for code in ("from comtypes.client import CreateObject\napp2 = CreateObject('AxisVM.AxisVMApplication')",
+                     "import win32com.client as w\nx = w.GetActiveObject('AxisVM.AxisVMApplication')",
+                     "app.Models.New()"):
+            self.assertIsNotNone(lint(code)[1], code)
+
+    def test_warns_on_repeated_or_looped_analysis(self):
+        from nextra_axisvm.runtool import lint
+        w, b = lint("model.Calculation.LinearAnalysis(0)\nmodel.Calculation.LinearAnalysis(0)")
+        self.assertIsNone(b)
+        self.assertTrue(any("2 analysis calls" in x for x in w))
+        w, _ = lint("for t in (0.2, 0.3):\n    model.Calculation.Buckling(p, 0)")
+        self.assertTrue(any("inside a loop" in x for x in w))
+
+    def test_quiet_on_ordinary_code(self):
+        from nextra_axisvm.runtool import lint
+        self.assertEqual(lint("n = model.Nodes.Count\nmodel.Calculation.LinearAnalysis(0)\nprint(n)"), ([], None))
+        self.assertEqual(lint("def broken(:"), ([], None))     # a syntax error is left to exec's own report

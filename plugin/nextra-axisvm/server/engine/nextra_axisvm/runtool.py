@@ -56,6 +56,11 @@ def run(a, r):
     else:
         raise NxError("run needs code, patch, lib or file")
     STATE["last_code"] = code
+    warns, block = lint(code)
+    if block:
+        raise NxError("run refused before it started: " + block[0], block[1])
+    for w in warns:
+        r.line("check: " + w)
     out = io.StringIO()
     ns = namespace(s, a.get("args") or {})
     ok = True
@@ -83,6 +88,54 @@ def run(a, r):
             r.lines.insert(1, "stdout:\n" + trunc(text, 6000))
         if a.has("save_as"):
             r.line(memory.lib_save(a.str("save_as"), code, a.str("doc")))
+
+
+# ---- pre-run checks (phase G5): only calls whose names are verified in this engine; warnings never block, the two unsafe
+# calls do (another AxisVM, or a new model that would replace the bound one outside the checkpoints)
+_ATTACH = {"CreateObject", "GetActiveObject", "Dispatch", "DispatchEx", "EnsureDispatch"}
+_ANALYSIS = {"LinearAnalysis", "NonLinearAnalysis"}
+_CALC = {"Vibration", "Buckling"}
+
+
+def lint(code):
+    """(warnings, block) for run code; block = (reason, hint) or None. Code that does not parse is left to exec."""
+    import ast
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return [], None
+    warns, n_an, in_loop = [], 0, 0
+
+    def name(f):
+        return f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
+
+    def walk(node, loop):
+        nonlocal n_an, in_loop
+        for ch in ast.iter_child_nodes(node):
+            lp = loop or isinstance(ch, (ast.For, ast.While, ast.AsyncFor, ast.ListComp, ast.GeneratorExp))
+            if isinstance(ch, ast.Call):
+                nm = name(ch.func)
+                if nm in _ATTACH:
+                    return ("%s() inside run" % nm, "run already works on the bound AxisVM (app, model); to pick another one use "
+                            "query {scope:'instances'}, for a new model edit {new:true}")
+                if nm == "New" and isinstance(ch.func, ast.Attribute) and name(ch.func.value) == "Models":
+                    return ("Models.New() inside run", "use edit {new:true}: it starts the new model with fresh checkpoints")
+                if nm in _ANALYSIS or (nm in _CALC and isinstance(ch.func, ast.Attribute) and name(ch.func.value) == "Calculation"):
+                    n_an += 1
+                    in_loop += 1 if lp else 0
+            b = walk(ch, lp)
+            if b:
+                return b
+        return None
+
+    block = walk(tree, False)
+    if block:
+        return [], block
+    if n_an > 1:
+        warns.append("%d analysis calls: each recomputes the whole model; one analysis, then read every result" % n_an)
+    if in_loop:
+        warns.append("an analysis inside a loop: every pass recomputes the whole model (slow on a large one)")
+    return warns, None
 
 
 def namespace(s, args):
