@@ -60,6 +60,17 @@ namespace NexiyHarness
                         }
                         return "timeout";
                     };
+                    // a page test: NEXIY_HARNESS_JS = a file with the body of an async function(log) run inside the page
+                    var jsTest = Environment.GetEnvironmentVariable("NEXIY_HARNESS_JS");
+                    if (!string.IsNullOrEmpty(jsTest))
+                    {
+                        await Task.Delay(3000);
+                        var body = File.ReadAllText(jsTest);
+                        await eval("window.__t = null; (async () => { const out = []; const log = (x) => out.push(String(x)); try { " + body + " ; } catch (e) { log('ERROR ' + (e && e.stack || e)); } return out.join(String.fromCharCode(10)); })().then(r => window.__t = r)");
+                        for (int i = 0; i < 3000; i++) { await Task.Delay(100); var r = await eval("window.__t"); if (r != "null") { log.AppendLine(System.Text.RegularExpressions.Regex.Unescape(r.Trim('"'))); break; } }
+                        ok = !log.ToString().Contains("ERROR") && !log.ToString().Contains("FAIL");
+                        throw new OperationCanceledException("js test done");
+                    }
                     var cliTest = Environment.GetEnvironmentVariable("NEXIY_HARNESS_CLI");
                     if (!string.IsNullOrEmpty(cliTest))
                     {

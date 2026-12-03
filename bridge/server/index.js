@@ -90,7 +90,7 @@ const TOOLS = [
     name: "ops",
     description: "Typed AxisVM functions (for assistants that choose from a menu instead of writing shorthand). list → functions with typed slots + the model's cases, combinations, sections, materials; elements → targetable handles; run {fn, args, targets} or a batch run {calls:[{fn,args,targets},…]} = ONE undo step ('$2' = what call 2 made; atomic:true = all or nothing). Each call runs as one shorthand line (shown in the reply).",
     inputSchema: { type: "object", properties: {
-      action: { type: "string", enum: ["list", "elements", "run"] },
+      action: { type: "string", enum: ["list", "elements", "selection", "run"] },
       fn: { type: "string" }, args: { type: "object" }, targets: { type: "array", items: { type: "string" } },
       calls: { type: "array", items: { type: "object", properties: { fn: { type: "string" }, args: { type: "object" }, targets: { type: "array", items: { type: "string" } } }, required: ["fn"] } },
       atomic: { type: "boolean" }, label: { type: "string" }, limit: { type: "integer" },

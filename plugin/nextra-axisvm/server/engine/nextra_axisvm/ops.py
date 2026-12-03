@@ -5,6 +5,7 @@ slots (the decision chain's Slot shape), so a decision model can choose and fill
   {action:'list'}                        the menu + the model's units, load cases, combinations, sections, materials
   {action:'elements', limit?, nodes?}    what the assistant may target: handles with type, section, material, selected and
                                          box [[x,y,z lo],[x,y,z hi]] in m; nodes:true lists every node (else one summary)
+  {action:'selection'}                   what is selected in AxisVM now: {n:[ids], l:[ids], d:[ids]} (cheap, to poll)
   {action:'run', fn, args, targets}      check and run one function: one AxisVM undo step + one checkpoint
   {action:'run', calls:[{fn,args,targets}, …], atomic?}
                                          a BATCH: all calls as ONE undo step + one checkpoint. A target '$2' means what
@@ -417,8 +418,20 @@ def run(a, r):
     s = conn.get()
     if action == "elements":
         return elements(s, a.int("limit", 2000), r, a.bool("nodes"))
+    if action == "selection":
+        # what is selected in AxisVM now, cheap enough to poll while a command-line step waits for a pick (no snapshot)
+        out = {}
+        for pre, coll in (("n", s.model.Nodes), ("l", s.model.Lines), ("d", s.model.Domains)):
+            try:
+                got = coll.GetSelectedItemIds()
+                ids = got[0] if isinstance(got, tuple) else got
+                out[pre] = [int(i) for i in (ids or ())]
+            except Exception:
+                out[pre] = []
+        r.line(json.dumps(out))
+        return
     if action != "run":
-        raise NxError("unknown action '%s'" % action, "action: list | elements | run")
+        raise NxError("unknown action '%s'" % action, "action: list | elements | selection | run")
     atomic = a.bool("atomic")
     if a.has("calls"):
         calls = a.get("calls")

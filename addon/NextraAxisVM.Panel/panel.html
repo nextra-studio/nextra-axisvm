@@ -68,6 +68,20 @@
   #wiz { display: none; font-size: 11.5px; padding: 0 3px 4px; }
   #wiz.on { display: block; }
   #wiz b { font-weight: 600; } #wiz .fmt { color: var(--mute); } #wiz .done { color: var(--mute); font: 10.5px Consolas, monospace; display: block; }
+  #pick { display: none; margin: 0 3px 5px; border: 1px solid var(--line); border-radius: 9px; background: var(--card); overflow: hidden; }
+  #pick.on { display: block; }
+  #pickSvg { width: 100%; height: 170px; display: block; cursor: crosshair; background: #fbfcfa; }
+  #pick .bar { display: flex; gap: 3px; align-items: center; padding: 2px 6px; font-size: 10.5px; color: var(--mute); border-top: 1px solid var(--line); }
+  #pick .bar button { border: 0; background: none; font-size: 10.5px; color: var(--mute); cursor: pointer; padding: 1px 5px; border-radius: 4px; }
+  #pick .bar button.on { color: var(--ink); background: var(--lime-3); } #pick .bar span { margin-left: auto; }
+  .pk-d { fill: rgba(120, 150, 110, .13); stroke: #a9b8a2; stroke-width: 1; } .pk-l { stroke: #7d8b84; stroke-width: 2.2; stroke-linecap: round; }
+  .pk-n { fill: #56606b; } .pk-n.sup { fill: #2f7d4f; } .pk-hit { fill: transparent; stroke: transparent; stroke-width: 10; cursor: pointer; }
+  .pk-hit:hover + .pk-l, .pk-hit:hover + .pk-d { stroke: var(--ink); } .pk-sel { stroke: #4f8fd6 !important; stroke-dasharray: 4 3; }
+  .pk-on { stroke: #6fae1f !important; stroke-width: 3.2 !important; } circle.pk-on { fill: #6fae1f; } .pk-pt { fill: var(--lime); stroke: var(--ink); stroke-width: 1.2; }
+  .pk-rb { stroke: var(--ink); stroke-width: 1.2; stroke-dasharray: 5 3; fill: none; }
+  #wiz .chips2 { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+  #wiz .chip2 { border: 1px solid var(--line); border-radius: 10px; padding: 0 7px; background: var(--card); cursor: pointer; font-size: 11px; color: var(--ink); }
+  #wiz .chip2:hover { background: var(--lime-3); } #wiz .now { color: var(--ink); font: 10.5px Consolas, monospace; display: block; margin-top: 2px; }
   #wiz code { font: 11px Consolas, monospace; background: var(--lime-2); border-radius: 4px; padding: 0 3px; }
   #atts { display: none; flex-wrap: wrap; gap: 4px; margin: 0 0 4px; }
   #atts.on { display: flex; }
@@ -158,6 +172,7 @@
 <div id="log"></div>
 <div class="bottom">
   <div id="sug" role="listbox"></div>
+  <div id="pick"><svg id="pickSvg"></svg><div class="bar"><button data-v="top" class="on">Top</button><button data-v="front">Front</button><button data-v="side">Side</button><button data-v="iso">Iso</button><span id="pickHint"></span></div></div>
   <div id="wiz"></div>
   <div id="atts"></div>
   <form class="box code" id="f">
@@ -183,6 +198,7 @@
   </div>
 </header>
 <div class="sbody">
+  <div class="hint" id="setupNote" hidden>Nothing to chat with yet: pick a CLI or save an API key under <a href="#" id="toConn">Connection</a>. Command mode works without either. Nexiy's size, speed and liveliness:</div>
   <div class="inuse"><h4>In use now</h4>
     <div><span>Mode</span><span id="uMode"></span></div>
     <div><span>LLM works with</span><span id="uLlm"></span></div>
@@ -384,7 +400,7 @@
       const bad = r.ok === false;
       card(r.text || '(no text)', { code: true, err: bad, meta: '1 tool call · ' + secs(t0), undo: !bad && changes(name) });
       pill(bad ? 'Not applied' : (changes(name) ? 'Applied' : 'Ready'), bad ? 'err' : '');
-      if (!bad && changes(name)) loadModelLists();
+      if (!bad && changes(name)) { loadModelLists(); geo = null; }
       if (Date.now() - t0 > 4000) tell(bad ? 'Nexiy: not applied' : 'Nexiy: done in ' + secs(t0), r.text);
     } finally { busy(-1); if (running === 0 && $('pillText').textContent === 'Working…') pill('Ready'); }
   }
@@ -422,6 +438,7 @@
           if (p.error) { card(p.error, { err: true, meta, steps }); pill('Stopped', 'err'); tell('Nexiy: stopped', p.error); }
           else {
             card(p.final || '(done)', { meta, steps, undo: edited, md: true }); pill(edited ? 'Applied' : 'Ready');
+            if (edited) geo = null;
             tell(/\?\s*$/.test(p.final || '') ? 'Nexiy asks' : 'Nexiy: done in ' + secs(t0), p.final);
           }
           break;
@@ -441,7 +458,7 @@
       const r = await quick.run(text, { decider: d });
       const steps = [...(r.assumptions || []).map((a) => 'assumed: ' + a), ...(r.trace || []).slice(-14)];
       card(r.text || (r.kind === 'done' ? 'Done.' : 'Nothing done.'), { md: r.kind !== 'error', err: r.kind === 'error', meta: 'Quick · ' + DNAME[d] + ' · ' + secs(t0) + (r.checkpoint ? ' · one undo step' : ''), steps, undo: !!r.checkpoint, onUndo: () => quick && quick.reset() });
-      if (r.checkpoint) loadModelLists();
+      if (r.checkpoint) { loadModelLists(); geo = null; }
       pill(r.kind === 'error' ? 'Error' : 'Ready', r.kind === 'error' ? 'err' : '');
       if (r.kind === 'question' || Date.now() - t0 > 4000) tell(r.kind === 'question' ? 'Nexiy asks' : 'Nexiy: done', r.text);
     } catch (e) { card('Quick failed: ' + (e && e.message || e), { err: true }); pill('Error', 'err'); }
@@ -605,7 +622,7 @@
     const text = t.value.trim();
     if (go.disabled) return;
     if (wiz) { t.value = ''; grow(); hideSug(); wizAnswer(text); return; }
-    if (!text) return;
+    if (!text) { if (mode === 'cmd' && lastCmd) wizStart(lastCmd); return; }       // Enter on an empty line repeats the last command
     if (mode === 'cmd' && wizStart(text)) { t.value = ''; grow(); hideSug(); return; }
     t.value = ''; grow(); hideSug();
     if (mode === 'llm') ask(text); else if (mode === 'cmd') tool('edit', { ops: text }, text); else if (mode === 'quick') quickAsk(text);
@@ -617,7 +634,12 @@
       if (e.key === 'ArrowUp') { e.preventDefault(); moveSug(-1); return; }
       if (e.key === 'Escape') { e.preventDefault(); hideSug(); return; }
     }
-    if (e.key === 'Escape' && wiz) { e.preventDefault(); wizEnd('cancelled'); return; }
+    if (e.key === 'Escape' && wiz) {
+      e.preventDefault();
+      if (t.value) { t.value = ''; grow(); return; }                                   // Esc in layers, as StructureWeb: the text,
+      if (wiz.pts.length || wiz.pick.length) { wiz.pts = []; wiz.pick = []; return wizShow(); }   // then the picks,
+      wizEnd('cancelled'); return;                                                     // then the command
+    }
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('f').requestSubmit(); }
   });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && current) { send('cliCancel', { run: current }); pill('Stopping…', 'busy'); } });
@@ -630,6 +652,17 @@
     document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
     document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('on', p.id === 'p-' + b.dataset.tab));
   });
+  // as NextraRhinoGh: before the assistant is set up (no CLI found, no key saved) a click on Nexiy opens only the settings,
+  // on Nexiy's own sliders; the connection is one click away
+  const tabTo = (t) => document.querySelector('.tabs button[data-tab="' + t + '"]').click();
+  const setUp = () => clis.length > 0 || (settings.keys || []).length > 0;
+  function firstView() {
+    const ok = setUp();
+    $('setupNote').hidden = ok; document.querySelector('.inuse').hidden = !ok;
+    if (!ok) { showView('set'); tabTo('nexiy'); }
+  }
+  $('toConn').onclick = (e) => { e.preventDefault(); tabTo('conn'); };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !setUp()) firstView(); });
   $('guide2').onclick = (e) => { e.preventDefault(); showView('chat'); tool('query', { scope: 'docs', filter: 'shorthand' }, 'The shorthand guide'); };
 
   function inUse() {
@@ -678,6 +711,7 @@
     $('cliHow').open = !clis.length; renderCliSteps();
     for (const k of ['Level', 'Size', 'Speed']) { $('nx' + k).value = String(settings['nexiy' + k] ?? (k === 'Level' ? 2 : 1)); }
     showNx();
+    $('setupNote').hidden = setUp(); document.querySelector('.inuse').hidden = !setUp();
     $('nxNotify').checked = (settings.notify || 'on') === 'on';
     renderKeys(); inUse();
   }
@@ -771,11 +805,12 @@
   }
   function fmt(st) {
     const k = st.kind;
-    if (k === 'targets') return { ex: 'l1 l4-l9 · n2 · d1 · sel', hint: st.description + (st.optional ? ' · Enter = by points' : '') };
-    if (k === 'options') return { ex: opts().map((o) => o.name + '=' + (o.values ? o.values.join('|') : '…')).join('  '), hint: 'Enter = run' };
+    if (k === 'targets' && wiz && wiz.f.target_optional && wiz.steps.some((x) => x.kind === 'points' || x.kind === 'point')) return { ex: 'x,y,z · n5 · or l1 l4-l9 · all', hint: 'type or click a point to draw, or pick elements in AxisVM / the view and press Enter' };
+    if (k === 'targets') return { ex: 'l1 l4-l9 · n2 · d1 · all', hint: st.description + ': select them in AxisVM or click them in the view' + (st.optional ? ' · nothing picked: Enter = by points' : '') };
+    if (k === 'options') return { ex: opts().map((o) => o.name + '=' + (wiz.defaults && o.name in wiz.defaults ? '<' + wiz.defaults[o.name] + '>' : o.values ? o.values.join('|') : '…')).join('  '), hint: 'Enter = run' + (wiz.defaults && Object.keys(wiz.defaults).length ? ' with the <defaults>' : '') };
     if (k === 'choice') return { ex: st.values.join(' | '), hint: st.description };
-    if (k === 'point') return { ex: 'x,y,z  (m)', hint: st.description };
-    if (k === 'points') return { ex: 'x,y,z x,y,z …  (m)', hint: st.description };
+    if (k === 'point') return { ex: 'x,y,z · x,y · @dx,dy,dz · n5 · sel', hint: st.description + ' · or click in the view' };
+    if (k === 'points') return { ex: 'x,y,z · x,y · @dx,dy,dz · n5 · sel', hint: st.description + ' · one at a time, or click in the view' };
     if (k === 'number') return { ex: (st.integer ? 'whole number' : 'number') + (st.unit ? '  (' + st.unit + ')' : ''), hint: st.description };
     if (k === 'position') return { ex: '0.5  or  2.4m', hint: st.description };
     if (k === 'boolean') return { ex: 'yes | no', hint: st.description };
@@ -818,7 +853,27 @@
       try { if (st) wiz.args[st.name] = parse(st, kv[2]); else if (HANDLE.test(w)) wiz.targets.push(w); else wiz.log.push('ignored ' + w); } catch (e) { wiz.log.push(w + ': ' + e); }
     }
     if (wiz.targets.length) wiz.done = { targets: 1 };
-    wizNext(); return true;
+    wiz.pts = []; wiz.pick = [];
+    lastCmd = f.name;
+    wizBegin(); return true;
+  }
+  // as Rhino: a selection made in AxisVM before the command is used without asking (shown in the line, Esc / Undo to drop)
+  async function wizBegin() {
+    const w = wiz;
+    $('wiz').innerHTML = ''; $('wiz').appendChild(el('span', 'done', w.f.name + ': reading the model…')); $('wiz').classList.add('on');
+    await Promise.all([geo ? null : loadGeo(), pollSel(), lists.sections.length ? null : loadModelLists()]);
+    if (wiz !== w) return;
+    w.defaults = {};
+    for (const sl of w.f.slots || []) {
+      if (sl.name in w.args) continue;
+      const d = used[sl.name] ?? (sl.kind === 'section' ? lists.sections[lists.sections.length - 1] : sl.kind === 'material' ? lists.materials[lists.materials.length - 1] : undefined);
+      if (d !== undefined && !(sl.values && !sl.values.includes(d)) && (sl.kind === 'section' || sl.kind === 'material' || sl.kind === 'case' || sl.kind === 'choice')) w.defaults[sl.name] = d;
+    }
+    if (w.steps[0] && w.steps[0].kind === 'targets' && !w.targets.length) {
+      const s0 = selHandles();
+      if (s0.length) { w.targets = s0; w.done = { targets: 1 }; w.log.push('selected in AxisVM: ' + s0.join(' ')); }
+    }
+    wizNext();
   }
   function have(st) { return st.kind === 'targets' ? wiz.targets.length > 0 || (wiz.done && wiz.done.targets) : st.name in wiz.args; }
   function wizNext() {
@@ -829,35 +884,112 @@
       wiz.i++;
     }
     if (wiz.i >= wiz.steps.length) return wizRun();
+    wizShow();
+  }
+  const isGeo = (st) => st && (st.kind === 'points' || st.kind === 'point');
+  const minPts = (st) => (st.kind === 'point' ? 1 : st.name === 'corners' ? 3 : 2);
+  const P3 = (p) => '(' + p.map((x) => +Number(x).toFixed(3)).join(', ') + ')';
+  function wizShow() {
     const st = wiz.steps[wiz.i], fm = fmt(st);
     const shown = Object.entries(wiz.args).map(([k, v]) => k + '=' + (typeof v === 'object' ? JSON.stringify(v) : v)).concat(wiz.targets.length ? [wiz.targets.join(' ')] : []);
     $('wiz').innerHTML = '';
     if (shown.length || wiz.log.length) $('wiz').appendChild(el('span', 'done', wiz.f.name + ' ' + shown.join(' ') + (wiz.log.length ? '  · ' + wiz.log.join(', ') : '')));
-    const geoNow = (st.kind === 'points' || st.kind === 'point') && wiz.f.target_optional;
-    const line = el('div'); line.appendChild(el('b', null, wiz.f.name + ' › ' + st.name + (st.optional && !geoNow && st.kind !== 'targets' && st.kind !== 'options' ? ' (Enter = skip)' : '') + '  '));
+    const geoNow = isGeo(st) && wiz.f.target_optional;
+    let label = st.name;
+    if (st.kind === 'targets' && byPoints()) label = 'first point, or pick ' + st.description;
+    if (isGeo(st)) label = (st.kind === 'point' ? 'point' : 'point ' + (wiz.pts.length + 1)) + (wiz.pts.length >= minPts(st) ? ' (Enter = done)' : '');
+    const line = el('div'); line.appendChild(el('b', null, wiz.f.name + ' › ' + label + (st.optional && !geoNow && !isGeo(st) && st.kind !== 'targets' && st.kind !== 'options' ? ' (Enter = skip)' : '') + '  '));
     line.appendChild(el('code', null, fm.ex)); line.appendChild(el('span', 'fmt', '  ' + fm.hint));
-    $('wiz').appendChild(line); $('wiz').classList.add('on');
-    t.placeholder = fm.ex + '   · Esc cancels'; $('foot').textContent = '↵ next · Tab takes a candidate · Esc cancels';
+    $('wiz').appendChild(line);
+    // what is picked so far, and AxisVM's selection now (Enter takes it)
+    const sh = selHandles();
+    if (st.kind === 'targets') $('wiz').appendChild(el('span', 'now', wiz.pick.length ? 'picked: ' + wiz.pick.join(' ') + ' · Enter takes them' : sh.length ? 'selected in AxisVM: ' + sh.slice(0, 12).join(' ') + (sh.length > 12 ? ' …' : '') + ' · Enter takes them' : 'nothing selected yet'));
+    if (isGeo(st) && wiz.pts.length) $('wiz').appendChild(el('span', 'now', 'points: ' + wiz.pts.map(P3).join(' → ')));
+    // options as chips (Rhino's "( Sec=IPE 300  Mat=S 235 )"): a click puts "name=" on the line; the step stays
+    const chips = el('div', 'chips2');
+    const chip = (text, fn, title) => { const b = el('button', 'chip2', text); b.type = 'button'; if (title) b.title = title; b.onmousedown = (e) => { e.preventDefault(); fn(); }; chips.appendChild(b); };
+    if (st.kind === 'targets') { chip('All', () => wizAnswer('all'), 'every element this function takes'); if (wiz.pick.length) chip('Clear', () => { wiz.pick = []; wizShow(); }); }
+    if (isGeo(st)) {
+      if (wiz.pts.length) chip('Undo', () => wizAnswer('u'), 'take the last point back');
+      if (wiz.pts.length >= minPts(st) && st.kind === 'points') chip('Done', () => wizAnswer(''));
+      if ((selNow.n || []).length) chip('Selected node' + (selNow.n.length > 1 ? 's' : ''), () => wizAnswer('sel'), 'the node(s) selected in AxisVM');
+    }
+    if (st.kind !== 'options') for (const o of opts()) chip(o.name + '=' + (o.name in wiz.args ? JSON.stringify(wiz.args[o.name]).replace(/"/g, '') : wiz.defaults && o.name in wiz.defaults ? '<' + wiz.defaults[o.name] + '>' : '…'), () => { t.value = o.name + '='; t.focus(); suggest(); }, o.description);
+    if (chips.children.length) $('wiz').appendChild(chips);
+    $('wiz').classList.add('on');
+    t.placeholder = fm.ex + '   · Esc cancels'; $('foot').textContent = (isGeo(st) || st.kind === 'targets' ? 'click in the view or select in AxisVM · ' : '') + '↵ next · Tab takes a candidate · Esc cancels';
+    drawPick(); selLoop();
     t.focus(); suggest();
   }
   function wizAnswer(v) {
     const st = wiz.steps[wiz.i];
+    // an option typed in any step (name=value), as Rhino's options: the step stays
+    const kv = v.match(/^([a-z_]+)=(.+)$/i), osl = kv && st.kind !== 'options' && (wiz.f.slots || []).find((x) => x.name === kv[1] && x.optional && !isGeo(x));
+    if (osl) { try { wiz.args[osl.name] = parse(osl, kv[2].trim()); wiz.log = []; } catch (e) { wiz.log = [osl.name + ': ' + e]; } return wizShow(); }
+    if (isGeo(st)) return pointAnswer(st, v);
+    if (st.kind === 'targets' && byPoints() && looksPoint(v)) return toPoints(v);
+    if (st.kind === 'targets') {
+      if (/^all$/i.test(v)) { const all = allHandles(); if (!all.length) { wiz.log = ['nothing of that kind in the model']; return wizShow(); } wiz.targets = all; wiz.done = { targets: 1 }; wiz.log = []; wiz.i++; return wizNext(); }
+      if (!v || /^sel(ection)?$/i.test(v)) {
+        const got = wiz.pick.length ? wiz.pick : selHandles();
+        if (got.length) { wiz.targets = got.slice(); wiz.done = { targets: 1 }; wiz.log = []; wiz.i++; return wizNext(); }
+        if (v) { wiz.log = ['nothing selected in AxisVM']; return wizShow(); }
+      }
+    }
     if (!v) {
       if (st.kind === 'targets' && st.optional) { wiz.done = { targets: 1 }; wiz.i++; return wizNext(); }
-      if (st.optional && !((st.kind === 'points' || st.kind === 'point') && wiz.f.target_optional)) { wiz.i++; return wizNext(); }
-      wiz.log = ['needs ' + st.name]; return wizNext();
+      if (st.optional) { wiz.i++; return wizNext(); }
+      wiz.log = ['needs ' + st.name]; return wizShow();
     }
     try { const x = parse(st, v); if (st.kind === 'targets') { wiz.targets = x; wiz.done = { targets: 1 }; } else if (st.kind === 'options') Object.assign(wiz.args, x); else wiz.args[st.name] = x; wiz.log = []; wiz.i++; }
-    catch (e) { wiz.log = [st.name + ': ' + e]; }
+    catch (e) { wiz.log = [st.name + ': ' + e]; return wizShow(); }
     wizNext();
+  }
+  function pointAnswer(st, v) {
+    const need = minPts(st);
+    if (!v) {
+      if (wiz.pts.length >= need) return commitPts(st);
+      if (!wiz.pts.length && st.optional && !wiz.f.target_optional) { wiz.i++; return wizNext(); }
+      wiz.log = ['needs ' + (need - wiz.pts.length) + ' more point' + (need - wiz.pts.length > 1 ? 's' : '')]; return wizShow();
+    }
+    if (/^(u|undo)$/i.test(v)) { wiz.pts.pop(); wiz.log = []; return wizShow(); }
+    try { for (const p of typedPoints(v)) wiz.pts.push(p); wiz.log = []; }
+    catch (e) { wiz.log = [String(e)]; return wizShow(); }
+    if (st.kind === 'point') { wiz.pts = wiz.pts.slice(-1); return commitPts(st); }
+    wizShow();
+  }
+  // "start point, or pick members": a function that takes targets OR points (target_optional + a point slot)
+  const byPoints = () => !!(wiz.f.target_optional && wiz.steps.some(isGeo));
+  const looksPoint = (v) => /^(@|-?\d|\()/.test(v) || (/^n\d+$/i.test(v) && !allowedPre().includes('n')) || (/^sel$/i.test(v) && !selHandles().length && (selNow.n || []).length > 0);
+  function toPoints(v) {
+    wiz.done = { targets: 1 }; wiz.pick = []; wiz.i++;
+    while (wiz.i < wiz.steps.length && !isGeo(wiz.steps[wiz.i])) wiz.i++;
+    return pointAnswer(wiz.steps[wiz.i], v);
+  }
+  function commitPts(st) { wiz.args[st.name] = st.kind === 'point' ? wiz.pts[0] : wiz.pts.slice(); wiz.pts = []; wiz.log = []; wiz.i++; wizNext(); }
+  // a point as typed: x,y,z · x,y (at the last point's level, else 0) · @dx,dy[,dz] from the last point · n5 · sel
+  function typedPoints(v) {
+    const out = [], nums = (x) => x.split(',').filter((y) => y !== '').map(Number);
+    for (const tok of v.replace(/\s*,\s*/g, ',').trim().split(/\s+/)) {
+      const last = out.length ? out[out.length - 1] : wiz.pts[wiz.pts.length - 1];
+      if (/^n\d+$/i.test(tok)) { const n = geo && geo.nodes[tok.toLowerCase()]; if (!n) throw 'no node ' + tok; out.push(n.p.slice()); continue; }
+      if (/^sel(ection)?$/i.test(tok)) { const ps = (selNow.n || []).map((i) => geo && geo.nodes['n' + i]).filter(Boolean).map((n) => n.p.slice()); if (!ps.length) throw 'no node selected in AxisVM'; out.push(...ps); continue; }
+      const rel = tok.startsWith('@'), n = nums(rel ? tok.slice(1) : tok);
+      if (!(n.length === 2 || n.length === 3) || n.some((x) => !isFinite(x))) throw 'a point is x,y,z (or x,y, @dx,dy,dz, n5, sel): "' + tok + '"';
+      if (rel) { if (!last) throw 'no last point yet: give the first one as x,y,z'; out.push([last[0] + n[0], last[1] + n[1], last[2] + (n[2] || 0)]); }
+      else out.push([n[0], n[1], n.length === 3 ? n[2] : (last ? last[2] : 0)]);
+    }
+    return out;
   }
   function wizEnd(why) {
     if (why) card(wiz.f.name + ': ' + why);
-    wiz = null; $('wiz').classList.remove('on'); $('wiz').innerHTML = '';
+    wiz = null; $('pick').classList.remove('on'); clearTimeout(selTimer); selTimer = null; $('wiz').classList.remove('on'); $('wiz').innerHTML = '';
     t.placeholder = MODE_TEXT[mode].ph; $('foot').textContent = MODE_TEXT[mode].foot; hideSug();
   }
   function wizRun() {
-    const { f, args, targets } = wiz;
+    const { f, targets } = wiz, args = { ...(wiz.defaults || {}), ...wiz.args };
+    for (const [k, v] of Object.entries(wiz.args)) if (typeof v !== 'object') used[k] = v;   // the next default
+    geo = null;                                            // the model changes: draw it afresh next time
     const label = f.name + ' ' + Object.entries(args).map(([k, v]) => k + '=' + (typeof v === 'object' ? JSON.stringify(v) : v)).concat(targets).join(' ');
     wizEnd();
     tool('ops', { action: 'run', fn: f.name, args, targets }, label.trim());
@@ -889,6 +1021,105 @@
     items.forEach((it, i) => { const d = el('div', 'sg' + (i === 0 ? ' on' : '')); d.appendChild(el('b', null, it.show)); d.appendChild(el('span', null, it.desc)); d.onmousedown = (e) => { e.preventDefault(); takeWiz(i); }; $('sug').appendChild(d); });
     $('sug').classList.add('on');
   }
+  // ---- the pick view: the model drawn small in the panel while a step wants points or elements (AxisVM's own view cannot be
+  // clicked through its API, its selection can be read). Click a node: a point or a target; a member / surface: a target;
+  // empty space (Top, Front, Side): a point on the 0.5 m grid at the last point's level
+  const used = {};
+  let geo = null, pickView = 'top', pickMap = null, selNow = { n: [], l: [], d: [] }, selTimer = null, lastCmd = '';
+  async function loadGeo() {
+    try {
+      const r = await send('tool', { tool: 'ops', args: { action: 'elements', nodes: true, limit: 20000 } });
+      const line = (r.text || '').split(String.fromCharCode(10)).find((l) => l.trim().startsWith('{')) || '{}';
+      const els = JSON.parse(line).elements || [], nodes = {};
+      for (const e of els) if (e.type === 'node' && e.box) nodes[e.h] = { p: e.box[0], sup: !!e.supported };
+      geo = { nodes, lines: els.filter((e) => e.h[0] === 'l' && e.ends), doms: els.filter((e) => e.h[0] === 'd' && e.corners) };
+    } catch (e) { geo = { nodes: {}, lines: [], doms: [] }; }
+  }
+  async function pollSel() {
+    try {
+      const r = await send('tool', { tool: 'ops', args: { action: 'selection' } });
+      const line = (r.text || '').split(String.fromCharCode(10)).find((l) => l.trim().startsWith('{')) || '{}';
+      const j = JSON.parse(line), was = JSON.stringify(selNow);
+      selNow = { n: j.n || [], l: j.l || [], d: j.d || [] };
+      return was !== JSON.stringify(selNow);
+    } catch (e) { return false; }
+  }
+  function selLoop() {
+    const st = wiz && wiz.steps[wiz.i];
+    if (selTimer || !(st && (st.kind === 'targets' || isGeo(st)))) return;
+    selTimer = setTimeout(async () => { selTimer = null; const w = wiz; if (!w) return; if (await pollSel() && wiz === w) wizShow(); else selLoop(); }, 900);
+  }
+  const allowedPre = () => (wiz && wiz.f.target ? wiz.f.target.split(' ').map((x) => x[0]) : []);
+  const selHandles = () => { const a = allowedPre(); return ['n', 'l', 'd'].filter((k) => a.includes(k)).flatMap((k) => (selNow[k] || []).map((i) => k + i)); };
+  const allHandles = () => { if (!geo) return []; const a = allowedPre(); return [...(a.includes('l') ? geo.lines.map((e) => e.h) : []), ...(a.includes('d') ? geo.doms.map((e) => e.h) : []), ...(a.includes('n') ? Object.keys(geo.nodes) : [])]; };
+  const PROJ = { top: (p) => [p[0], p[1]], front: (p) => [p[0], p[2]], side: (p) => [p[1], p[2]], iso: (p) => [(p[0] - p[1]) * 0.866, p[2] + (p[0] + p[1]) * 0.5] };
+  function drawPick() {
+    const st = wiz && wiz.steps[wiz.i], svg = $('pickSvg');
+    const show = !!(st && geo && (st.kind === 'targets' || isGeo(st)));
+    $('pick').classList.toggle('on', show); if (!show) return;
+    const W = svg.clientWidth || 300, H = 170, P = PROJ[pickView];
+    const all = Object.values(geo.nodes).map((n) => P(n.p)).concat(wiz.pts.map(P));
+    if (all.length < 2) all.push([0, 0], [10, 10]);
+    const xs = all.map((q) => q[0]), ys = all.map((q) => q[1]);
+    let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    if (x1 - x0 < 1) { x0 -= 1; x1 += 1; } if (y1 - y0 < 1) { y0 -= 1; y1 += 1; }
+    const k = Math.min((W - 30) / (x1 - x0), (H - 30) / (y1 - y0)), ox = (W - (x1 - x0) * k) / 2, oy = (H - (y1 - y0) * k) / 2;
+    pickMap = { k, x0, y0, ox, oy, H };
+    const S = (p) => { const q = P(p); return [ox + (q[0] - x0) * k, H - oy - (q[1] - y0) * k]; };
+    const on = new Set([...wiz.pick, ...wiz.targets]), sel = new Set(selHandles());
+    const cls = (h, base) => base + (on.has(h) ? ' pk-on' : sel.has(h) ? ' pk-sel' : '');
+    const a = allowedPre(), wantsNodes = isGeo(st) || a.includes('n');
+    let out = '';
+    for (const d of geo.doms) {
+      const pts = d.corners.map((h) => geo.nodes[h]).filter(Boolean).map((n) => S(n.p).map((v) => v.toFixed(1)).join(',')).join(' ');
+      const can = st.kind === 'targets' && a.includes('d');
+      out += (can ? '<polygon class="pk-hit" data-h="' + d.h + '" points="' + pts + '"><title>' + d.h + ' ' + d.type + '</title></polygon>' : '') + '<polygon class="' + cls(d.h, 'pk-d') + '" points="' + pts + '"/>';
+    }
+    for (const l of geo.lines) {
+      const A = geo.nodes[l.ends[0]], B = geo.nodes[l.ends[1]]; if (!A || !B) continue;
+      const [ax, ay] = S(A.p), [bx, by] = S(B.p), xy = 'x1="' + ax.toFixed(1) + '" y1="' + ay.toFixed(1) + '" x2="' + bx.toFixed(1) + '" y2="' + by.toFixed(1) + '"';
+      const can = st.kind === 'targets' && a.includes('l');
+      out += (can ? '<line class="pk-hit" data-h="' + l.h + '" ' + xy + '><title>' + l.h + ' ' + (l.sec || l.type) + '</title></line>' : '') + '<line class="' + cls(l.h, 'pk-l') + '" ' + xy + '/>';
+    }
+    for (const [h, n] of Object.entries(geo.nodes)) {
+      const [x, y] = S(n.p);
+      out += '<circle class="' + cls(h, 'pk-n' + (n.sup ? ' sup' : '')) + '" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="2.6"/>';
+      if (wantsNodes) out += '<circle class="pk-hit" data-h="' + h + '" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="6"><title>' + h + ' ' + P3(n.p) + '</title></circle>';
+    }
+    if (wiz.pts.length) {
+      const ps = wiz.pts.map(S);
+      if (ps.length > 1) out += '<polyline class="pk-rb" points="' + ps.map((q) => q.map((v) => v.toFixed(1)).join(',')).join(' ') + '"/>';
+      for (const [x, y] of ps) out += '<circle class="pk-pt" cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="4"/>';
+    }
+    svg.innerHTML = out;
+    $('pickHint').textContent = isGeo(st) ? (pickView === 'iso' ? 'Iso: click nodes only' : 'click: node or grid point (0.5 m)') : 'click to pick · ' + (on.size ? on.size + ' picked' : sel.size ? sel.size + ' selected in AxisVM' : '');
+  }
+  $('pickSvg').addEventListener('click', (e) => {
+    const st = wiz && wiz.steps[wiz.i]; if (!st || !pickMap) return;
+    const h = e.target.dataset && e.target.dataset.h;
+    if (st.kind === 'targets' && byPoints() && (!h || (h[0] === 'n' && !allowedPre().includes('n')))) {
+      if (h) return toPoints(h);
+      const pt = gridPoint(e); if (!pt) return; return toPoints(pt);
+    }
+    if (st.kind === 'targets') {
+      if (!h || !allowedPre().includes(h[0])) return;
+      wiz.pick = wiz.pick.includes(h) ? wiz.pick.filter((x) => x !== h) : [...wiz.pick, h]; return wizShow();
+    }
+    if (!isGeo(st)) return;
+    if (h && h[0] === 'n') return pointAnswer(st, h);
+    const pt = gridPoint(e); if (pt) pointAnswer(st, pt);
+  });
+  function gridPoint(e) {
+    if (pickView === 'iso') { wiz.log = ['in Iso only nodes can be clicked: switch to Top, Front or Side to place a point']; wizShow(); return null; }
+    const r = $('pickSvg').getBoundingClientRect(), { k, x0, y0, ox, oy, H } = pickMap;
+    const snap = (v) => Math.round(v / 0.5) * 0.5;
+    const u = snap(x0 + (e.clientX - r.left - ox) / k), v = snap(y0 + (H - oy - (e.clientY - r.top)) / k);
+    const last = wiz.pts[wiz.pts.length - 1] || [0, 0, 0];
+    return (pickView === 'top' ? [u, v, last[2]] : pickView === 'front' ? [u, last[1], v] : [last[0], u, v]).join(',');
+  }
+  document.querySelectorAll('#pick .bar button').forEach((b) => b.onclick = () => {
+    pickView = b.dataset.v; document.querySelectorAll('#pick .bar button').forEach((x) => x.classList.toggle('on', x === b)); drawPick();
+  });
   function takeWiz(i) { const it = sugItems[i]; if (!it) return; t.value = it.put; hideSug(); t.focus(); }
 
   // ---- attachments (LLM mode): pictures and files go to the CLI's run folder; it is told their paths
@@ -955,6 +1186,7 @@
     settings = s; clis = c.clis || [];
     shorthand = !/shorthand OFF/.test((m && m.text) || '');
     setMode(s.mode === 'cmd' ? 'cmd' : 'llm');          // LLM unless Command was picked; Quick only once quick.js is there (below)
+    firstView();
     const qs = document.createElement('script'); qs.src = 'quick.js';
     qs.onload = () => {
       if (!window.NexiyQuick) return;

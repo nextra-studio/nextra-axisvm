@@ -81,6 +81,26 @@ See [REPORT_FINAL_2026-12-03.md](REPORT_FINAL_2026-12-03.md): what changed, the 
       for each input and shows what to type and in which format (points `x,y,z`, elements `n1 n4`, kind `fixed|pinned|roller`,
       numbers with their unit); Enter accepts a default, Esc cancels; the result runs as one undo step
 - [x] Every API function reachable from the command line, with its own prompts
+- [x] Command line, second round (user, 2026-12-03: "points, places and lines do not really exist; it should be
+      comprehensive, like Rhino and StructureWeb"). AxisVM's API cannot take a click in its own view, but it can read and
+      set the selection, so:
+      - [x] a pick view in the panel while a step wants points or elements: the model drawn (top / front / side / iso),
+            nodes, members and surfaces; click a node to use it as a point or a target, click a member or a surface to
+            pick it, click empty space to place a point on the grid (snap to nodes, grid step)
+      - [x] points one at a time as in Rhino: `x,y,z`, `@dx,dy,dz` from the last point, a node handle `n5`, or AxisVM's
+            selected node; a rubber band from the last point; Enter ends a multi-point step; `u` takes the last one back
+      - [x] elements: AxisVM's selection is used live (selected there, shown in the prompt, Enter takes it); a selection
+            made before the command is used without asking (selection first, as in Rhino)
+      - [x] the prompt as in Rhino: `beam › Start point ( Sec=IPE 300  Mat=S 235  Undo ):`, options as clickable chips,
+            the default in < >, Enter takes it; Enter or Space on an empty line repeats the last command
+      - [x] `ops {action:'selection'}`: AxisVM's selection now, 66 ms, for the prompts to poll
+      - [x] functions that take elements OR points (beam, column, support, point load) start with "first point, or pick
+            …": a typed or clicked point goes to the points step, a picked element is a target
+      - [x] defaults as in Rhino: section and material `<HEB 200>` from the last value used in the panel, else the model's
+            newest; Esc in layers (the text, the picks, the command)
+      - [x] checked in the harness on AxisVM 27 (NEXIY_HARNESS_JS=test script): 12 of 12 (typed and relative points, a
+            node click, a grid click, Undo, preselection, live selection, Enter repeats, Esc)
+      - [ ] Space as Enter, and Up/Down through the typed history, as StructureWeb
 - [x] CLI settings as in NextraRhinoGh: per CLI (Claude Code, Codex, Gemini CLI) its model, whether it is installed and
       signed in, its path and version, and a "test" button; today the panel only picks which CLI LLM mode uses
 - [x] give info of these refactor to nextra.rhinogh as well and update or if thats better then hybrid or both consinstat style of ui and settings of connections well plz.
