@@ -85,3 +85,12 @@ See [REPORT_FINAL_2026-12-03.md](REPORT_FINAL_2026-12-03.md): what changed, the 
       signed in, its path and version, and a "test" button; today the panel only picks which CLI LLM mode uses
 - [x] give info of these refactor to nextra.rhinogh as well and update or if thats better then hybrid or both consinstat style of ui and settings of connections well plz.
 - [x] nexiy mode same as nextra.rhinogh plz caos or size or these things same and actiity.
+
+## Quick (decision API) in AxisVM: measured with a real provider (2026-12-03)
+
+- [x] First real run: 33 of 58 right (57 %), median 0.56 s. The misses were in the AxisVM layer, for example one number copied
+      into every load component, "IPE 360" read as "IPE", "200 thick" taken as 200 m, and loads put on members instead of nodes.
+- [x] After tuning that layer: tuning set 58 of 58 (OpenAI, median 0.50 s); Gemini 50 of the 51 cases its rate limit let through.
+- [ ] Held out: 3 of 6. The misses are composed requests ("another bay, same as the others", "columns on top of the
+      existing ones", "a pinned foot for the left column"). Next: a larger held-out set, written before it is run, then the gate
+      (≥ 90 % held out, ≤ 1 s).
