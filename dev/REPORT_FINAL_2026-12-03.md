@@ -10,7 +10,7 @@
 
   In that time it also added loads and combinations, ran the analysis and read the results. The native agent built the geometry with self-weight only.
 - **One call can carry many edits.** A batch is one AxisVM undo step. The AI can then check steel and timber utilisation (EN 1993 / EN 1995) and read surface envelopes. It can also draw arcs, copy, mirror and move, put load panels on beams and tie nodes with rigid bodies.
-- **Nexiy now lives inside AxisVM.** The toolbar button opens a panel next to the model: shorthand without AI, or your own Claude Code, Codex or Gemini CLI working the open model (verified inside AxisVM 27: typed shorthand; the CLI mode so far only in the stand-in window). Nexiy stands on AxisVM's window and moves while work runs.
+- **Nexiy now lives inside AxisVM.** The toolbar button opens a panel next to the model: shorthand without AI, or your own Claude Code, Codex or Gemini CLI working the open model (verified inside AxisVM 27: typed shorthand; the CLI mode not yet tested inside AxisVM). Nexiy stands on AxisVM's window and moves while work runs.
 - **Every feature is checked against a hand calculation.** The regression suite has 67 steps and passes 67/67 on AxisVM 27.
 
 ![Nexiy's panel inside AxisVM 27: two shorthand edits typed into the panel, each one undo step](report-img/panel-axisvm27.png)
