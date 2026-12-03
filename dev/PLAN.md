@@ -96,6 +96,7 @@ See [REPORT_FINAL_2026-12-03.md](REPORT_FINAL_2026-12-03.md): what changed, the 
       miss (an SLS combination). The gate (≥ 90 %, ≤ 1 s) is met on this set.
 - [x] "Pin the slab corners" uses the slab's own outline nodes: `ops elements` now gives `corners` for surfaces and `ends`
       for members, so a column foot standing on the slab is not supported too.
+      Checked live in AxisVM 27: a 6 × 6 m slab with a column at its centre gives corners n1–n4, not the foot n5; undo restored it.
 - [x] The first held-out set (3 of 6) joined the tuning pool: "another bay", "columns on top", "a pinned foot" are read now.
       Tuning pool 62 of 65 (95 %, Gemini); fresh set again 26 of 28, both misses rate limits.
 - [ ] Add credits to the OpenAI key (it ran out on 2026-12-03), then re-measure Quick on OpenAI. The misses are composed requests ("another bay, same as the others", "columns on top of the
