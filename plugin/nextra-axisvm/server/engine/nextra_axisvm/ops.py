@@ -503,7 +503,8 @@ def elements(s, limit, r, nodes=False):
             continue
         e = {"h": "l%d" % i, "type": L["type"], "orient": snap.line_info(i)[1].split(" az")[0],
              "box": _box([snap.nodes[L["n1"]] if L["n1"] < len(snap.nodes) else None,
-                          snap.nodes[L["n2"]] if L["n2"] < len(snap.nodes) else None])}
+                          snap.nodes[L["n2"]] if L["n2"] < len(snap.nodes) else None]),
+             "ends": ["n%d" % L["n1"], "n%d" % L["n2"]]}
         if 0 < L["sec"] < len(snap.secs):
             e["sec"] = snap.secs[L["sec"]]
         if 0 < L["mat"] < len(snap.mats):
@@ -515,6 +516,8 @@ def elements(s, limit, r, nodes=False):
         D = snap.domains[i]
         e = {"h": "d%d" % i, "type": D["type"], "t_m": round(D["t"], 4),
              "box": _box([snap.nodes[n] for n in D.get("poly", []) if n < len(snap.nodes)])}
+        if nodes and D.get("poly"):
+            e["corners"] = ["n%d" % n for n in D["poly"]]   # its own outline nodes (not every node inside its box)
         if 0 < D["mat"] < len(snap.mats):
             e["mat"] = snap.mats[D["mat"]]
         if i in sel["d"]:

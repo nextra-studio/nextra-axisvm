@@ -150,6 +150,8 @@ class Ops(unittest.TestCase):
         self.assertEqual(by["l2"]["box"], [[0, 0, 4], [6, 0, 4]])
         self.assertTrue(by["l2"]["selected"])
         self.assertEqual(by["d1"]["box"], [[0, 0, 0], [6, 0, 4]])
+        self.assertEqual(by["d1"]["corners"], ["n1", "n2", "n3", "n4"])    # its own outline nodes, for supports on it
+        self.assertEqual(by["l2"]["ends"], ["n2", "n3"])
         self.assertTrue(by["n1"]["supported"] and by["n3"]["selected"])
         self.assertNotIn("supported", by["n2"])
         self.assertEqual(out["total"], 7)

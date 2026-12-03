@@ -94,8 +94,10 @@ See [REPORT_FINAL_2026-12-03.md](REPORT_FINAL_2026-12-03.md): what changed, the 
 - [x] Fresh held-out set of 28, written before it was run (Gemini, because the OpenAI key ran out of credits): 19 of 28
       (68 %) with the host before tuning, **26 of 28 (93 %)** after it, median 0.65 s. One miss was a rate limit, the other a real
       miss (an SLS combination). The gate (≥ 90 %, ≤ 1 s) is met on this set.
-- [ ] "Pin the slab corners" takes every node inside the slab's box; use the slab's own corner nodes, so a column foot on
-      the slab is not supported too.
-- [ ] First held-out set: 3 of 6. The misses are composed requests ("another bay, same as the others", "columns on top of the
+- [x] "Pin the slab corners" uses the slab's own outline nodes: `ops elements` now gives `corners` for surfaces and `ends`
+      for members, so a column foot standing on the slab is not supported too.
+- [x] The first held-out set (3 of 6) joined the tuning pool: "another bay", "columns on top", "a pinned foot" are read now.
+      Tuning pool 62 of 65 (95 %, Gemini); fresh set again 26 of 28, both misses rate limits.
+- [ ] Add credits to the OpenAI key (it ran out on 2026-12-03), then re-measure Quick on OpenAI. The misses are composed requests ("another bay, same as the others", "columns on top of the
       existing ones", "a pinned foot for the left column"). Next: a larger held-out set, written before it is run, then the gate
       (≥ 90 % held out, ≤ 1 s).
