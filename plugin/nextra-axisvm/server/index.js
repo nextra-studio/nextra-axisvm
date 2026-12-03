@@ -10,7 +10,7 @@ const os = require("os");
 const { spawn } = require("child_process");
 const readline = require("readline");
 
-const VERSION = "0.2.5";
+const VERSION = "0.2.6";
 const MODE = (process.env.NEXTRA_MODE || "full").toLowerCase();
 // ops (typed function menu for the decision-API assistant) is off the default tool list: every listed tool's schema is
 // paid in tokens by every session. NEXTRA_OPS=1 lists it (the assistant panel, tests, or a user who wants it).
@@ -43,9 +43,9 @@ const TOOLS = [
   },
   {
     name: "query",
-    description: "Text, cheapest first. model: summary → list (filter 'type:beam' 'l3 d1' 'section:IPE*' 'vertical' 'sel' 'bbox:…') → level:'detail'. loads: cases, loads per case (filter 'case:G'), combinations. results: case|combo, kind summary|displacements|reactions|forces|surface|design (steel/timber utilisation); combo:'envelope:uls'|'envelope:sls' = max/min with the governing combination. catalog: 'IPE 3*' | 'material C30*'. api: the open AxisVM's COM type library ('families' = the whole API by area with Nextra's route; 'family:design'; 'line load'; 'IAxisVMLoads.AddBeamDistributed'; 'RSurfaceAttr'). context: one call for a task (filter: the task in words) → the matching shorthand lines, library scripts and, if needed, API members, under max_bytes. docs, library, status (works while AxisVM is busy; shows dialogs with a screenshot; answer:'<button>' presses it), instances.",
+    description: "Text, cheapest first. model: summary → list (filter 'type:beam' 'l3 d1' 'section:IPE*' 'vertical' 'sel' 'bbox:…') → level:'detail'. loads: cases, loads per case (filter 'case:G'), combinations. results: case|combo, kind summary|displacements|reactions|forces|surface|design (steel/timber utilisation); combo:'envelope:uls'|'envelope:sls' = max/min with the governing combination. structure: the frame checked from its numbers (member ends meeting nothing or lying on a member with no node, columns on beams, beams on a level of their own, members placed twice, loose parts with no support); run it after building or changing a structure. catalog: 'IPE 3*' | 'material C30*'. api: the open AxisVM's COM type library ('families' = the whole API by area with Nextra's route; 'family:design'; 'line load'; 'IAxisVMLoads.AddBeamDistributed'; 'RSurfaceAttr'). context: one call for a task (filter: the task in words) → the matching shorthand lines, library scripts and, if needed, API members, under max_bytes. docs, library, status (works while AxisVM is busy; shows dialogs with a screenshot; answer:'<button>' presses it), instances.",
     inputSchema: { type: "object", properties: {
-      scope: { type: "string", enum: ["model", "loads", "results", "catalog", "api", "context", "docs", "library", "status", "instances"] },
+      scope: { type: "string", enum: ["model", "loads", "results", "structure", "catalog", "api", "context", "docs", "library", "status", "instances"] },
       instance: { type: "string", description: "bind this session to the AxisVM with this file open (or pid); sticky; accepted by every tool" },
       filter: { type: "string" }, level: { type: "string", enum: ["summary", "list", "detail"] },
       case: { type: "string" }, combo: { type: "string" }, kind: { type: "string" },
@@ -88,7 +88,7 @@ const TOOLS = [
   },
   {
     name: "ops",
-    description: "Typed AxisVM functions (the Nexiy command line's 43: geometry, members, surfaces, supports, loads, design, analysis, and AxisVM's window: tab, show (a result as contours / diagrams), view (direction, wireframe / rendered), show_selected). list → functions with typed slots + the model's cases, combinations, sections, materials; elements → targetable handles; run {fn, args, targets} or a batch run {calls:[{fn,args,targets},…]} = ONE undo step ('$2' = what call 2 made; atomic:true = all or nothing). Each call runs as one shorthand line (shown in the reply).",
+    description: "Typed AxisVM functions (the Nexiy command line's 55: geometry incl. rotate / polar copies, members, surfaces and holes, supports, loads, design, mesh, analysis, structure_check, questions (model, loads, catalog, results), files (save, import, export), and AxisVM's window: tab, show (a result as contours / diagrams), view (direction, wireframe / rendered), show_selected). list → functions with typed slots + the model's cases, combinations, sections, materials; elements → targetable handles; run {fn, args, targets} or a batch run {calls:[{fn,args,targets},…]} = ONE undo step ('$2' = what call 2 made; atomic:true = all or nothing). Each call runs as one shorthand line (shown in the reply).",
     inputSchema: { type: "object", properties: {
       action: { type: "string", enum: ["list", "elements", "selection", "run"] },
       fn: { type: "string" }, args: { type: "object" }, targets: { type: "array", items: { type: "string" } },
@@ -210,7 +210,7 @@ rl.on("line", async line => {
         protocolVersion: (params && params.protocolVersion) || "2025-06-18",
         capabilities: { tools: {} },
         serverInfo: { name: "nextra-axisvm", version: VERSION },
-        instructions: "AxisVM via 7 tools. Start with memory {action:'list'}, then query (text) before view/edit. Model edits: edit ops shorthand (query {scope:'docs', filter:'shorthand'}) > library script > run code. Units m, kN. Several AxisVM windows: query {scope:'instances'} then instance:'file.axs' once (sticky). AxisVM busy/dialog: query {scope:'status'}. AxisVM's window (a tab, a result, the view): ops run fn:'tab'|'show'|'view'.",
+        instructions: "AxisVM via 7 tools. Start with memory {action:'list'}, then query (text) before view/edit. Model edits: edit ops shorthand (query {scope:'docs', filter:'shorthand'}) > library script > run code. Units m, kN. Several AxisVM windows: query {scope:'instances'} then instance:'file.axs' once (sticky). AxisVM busy/dialog: query {scope:'status'}. AxisVM's window (a tab, a result, the view): ops run fn:'tab'|'show'|'view'. After building or changing a structure: query {scope:'structure'} and report what it finds.",
       } });
     } else if (method === "tools/list") {
       out({ jsonrpc: "2.0", id, result: { tools: TOOLS } });

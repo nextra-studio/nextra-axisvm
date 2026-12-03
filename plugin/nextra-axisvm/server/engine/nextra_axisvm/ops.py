@@ -96,6 +96,31 @@ def _kv(args, *keys):
     return " ".join(out)
 
 
+def _rotate(a, t):
+    if a.get("angle") in (None, ""):
+        raise NxError("'angle' (degrees) is required")
+    if not t:
+        raise NxError("rotate needs targets (members, surfaces or nodes)")
+    kv = ["angle=%s" % num(_f(a["angle"], "angle"), 6)]
+    if a.get("about"):
+        if str(a["about"]).lower() not in ("x", "y", "z"):
+            raise NxError("'about' is x | y | z")
+        kv.append("about=%s" % str(a["about"]).lower())
+    for c in ("cx", "cy", "cz"):
+        if a.get(c) not in (None, ""):
+            kv.append("%s=%s" % (c, num(_f(a[c], c), 6)))
+    if a.get("n") not in (None, ""):
+        kv.append("n=%d" % int(_f(a["n"], "n")))
+    return "rotate %s %s" % (t, " ".join(kv))
+
+
+def _hole(a, t):
+    hs = t.split()
+    if len(hs) != 1 or not re.fullmatch(r"d\d+", hs[0]):
+        raise NxError("hole: one surface as the target (d1)")
+    return "hole %s %s" % (hs[0], _pts(a, "corners", 3))
+
+
 def _members(word):
     def b(a, t):
         rel = []
@@ -396,6 +421,42 @@ def _menu():
             S("number", "ky", "buckling length factor about y (default 1)", True), S("number", "kz", "about z (default 1)", True),
             S("boolean", "braced", "fully braced: cross-section checks only, no (lateral-torsional) buckling", True)],
            target="lines", build=_design),
+        Op("rotate", "geometry", "turn members, surfaces or nodes about an axis parallel to x, y or z (default z) through "
+           "the middle of the targets (or cx, cy, cz); with n: n turned copies, each turned further (a polar array)",
+           [S("number", "angle", "the angle in degrees (+ = counter-clockwise looking down the axis)", unit="deg"),
+            S("choice", "about", "the axis: x | y | z (default z)", True, values=("x", "y", "z")),
+            S("number", "cx", "centre x (default: the middle of the targets)", True, "m"),
+            S("number", "cy", "centre y", True, "m"), S("number", "cz", "centre z", True, "m"),
+            S("number", "n", "turned copies (default: none, the targets themselves turn)", True, integer=True)],
+           target="nodes lines domains", build=_rotate),
+        Op("hole", "surfaces", "an opening in a slab, wall or shell, from its corner points (inside the surface)",
+           [S("points", "corners", "three or more corner points [[x,y,z], …] in m", unit="m")], target="domains", build=_hole),
+        Op("add_section", "members", "add a cross-section to the model's list without placing it (catalogue or parametric)",
+           [SEC()], build=lambda a, t: "sec %s" % a["sec"] if a.get("sec") else _req("sec")),
+        Op("add_material", "members", "add a material to the model's list without using it yet", [MAT()],
+           build=lambda a, t: "mat %s" % a["mat"] if a.get("mat") else _req("mat")),
+        Op("mesh", "analysis", "mesh the surfaces (all, or the targets) with a mesh size; the analysis meshes unmeshed "
+           "surfaces itself, so this is for a chosen size (not in a batch)",
+           [S("number", "size", "mesh size (default: automatic)", True, "m")], target="domains", target_optional=True,
+           special="edit", batch=False),
+        Op("structure_check", "analysis", "check the frame from its numbers: member ends that meet nothing or lie on a member "
+           "with no node there, columns standing on beams, beams on a level of their own, members placed twice, loose parts "
+           "with no support (changes nothing)", [S("number", "tol", "how close counts as touching (default 0.01)", True, "m")],
+           special="info", batch=False),
+        Op("model", "info", "answer: what the model holds (counts, sections, materials), or one line per element matching "
+           "a filter (changes nothing)",
+           [S("text", "filter", "handles 'l3 d1', 'type:beam', 'section:IPE*', 'vertical', 'sel', 'bbox:…' (default: the summary)", True)],
+           special="info", batch=False),
+        Op("loads", "info", "answer: the load cases and combinations, or the loads of one case (changes nothing)",
+           [S("text", "case", "a load case name (default: every case and combination)", True)], special="info", batch=False),
+        Op("catalog", "info", "answer: search AxisVM's section and material catalogue (changes nothing)",
+           [S("text", "filter", "'IPE 3*', 'HEB*', 'material C30*', 'material GL*'")], special="info", batch=False),
+        Op("save", "files", "save the model as an AxisVM file (.axs)", [S("text", "path", "the file, e.g. C:/Work/frame.axs")],
+           special="edit", batch=False),
+        Op("export", "files", "export the model to DXF (.dxf) or IFC (.ifc)", [S("text", "path", "the file, e.g. C:/Work/frame.dxf")],
+           special="edit", batch=False),
+        Op("import", "files", "import a file into the open model: DXF, IFC, AxisVM (.axs) or Rhino geometry (.json from the "
+           "Rhino exporter); one undo step", [S("text", "path", "the file")], special="edit", batch=False),
         Op("select", "selection", "select elements in AxisVM (so the user sees them, or for a later 'sel' target)", [],
            target="nodes lines domains", build=lambda a, t: "select %s" % t),
         Op("delete", "edit", "delete elements; AxisVM renumbers the rest (not in a batch)", [], target="nodes lines domains",
@@ -742,8 +803,54 @@ def _ui(s, name, args, r):
                                                str(args.get("analysis") or "").lower().startswith("non")))
 
 
+def _req(name):
+    raise NxError("'%s' is required" % name)
+
+
+def _info(s, name, args, r):
+    from . import query
+    from .core import Args
+    if name == "structure_check":
+        q = {"scope": "structure"}
+        if args.get("tol") not in (None, ""):
+            q["tol"] = _f(args["tol"], "tol")
+    elif name == "model":
+        q = {"scope": "model"}
+        if args.get("filter"):
+            q["filter"] = str(args["filter"])
+    elif name == "loads":
+        q = {"scope": "loads"}
+        if args.get("case"):
+            q["filter"] = "case:%s" % args["case"]
+    else:
+        if not args.get("filter"):
+            raise NxError("'filter' is required, e.g. 'IPE 3*' or 'material C30*'")
+        q = {"scope": "catalog", "filter": str(args["filter"])}
+    query.run(Args(q), r)
+
+
+def _edit(s, name, args, c, r):
+    """mesh and the file functions: the edit tool's own code (same checks, same undo step)"""
+    from .core import Args
+    if name == "mesh":
+        t = c.get("targets") or []
+        t = " ".join(t) if isinstance(t, list) else str(t)
+        if any(not re.fullmatch(r"d\d+(-d?\d+)?", x) for x in t.split()):
+            raise NxError("mesh targets are surfaces: d1 d2 d3-d5")
+        spec = (t or "all") + (" size=%s" % num(_f(args["size"], "size"), 4) if args.get("size") not in (None, "") else "")
+        return edit.run(Args({"mesh": spec}), r)
+    p = str(args.get("path") or "").strip()
+    if not p:
+        raise NxError("'path' is required (a full file path)")
+    return edit.run(Args({name: p}), r)
+
+
 def _special(s, op, c, r):
     args = c.get("args") or {}
+    if op.special == "info":
+        return _info(s, op.name, args, r)
+    if op.special == "edit":
+        return _edit(s, op.name, args, c, r)
     if op.special == "analyze":
         edit.EIGEN.clear()
         edit.EIGEN.update(analysis_case=args.get("case"), modes=args.get("modes"))

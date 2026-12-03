@@ -29,6 +29,9 @@ def run(a, r):
         results_query(a, r)
     elif scope == "catalog":
         catalog_query(a, r)
+    elif scope == "structure":
+        from . import structure
+        structure.run(a, r)
     elif scope == "api":
         from . import apidocs
         f = a.str("filter") or a.str("name")
@@ -60,7 +63,7 @@ def run(a, r):
         b = STATE.get("bound")
         r.line("bound: %s" % (b if b else "not yet (binds automatically when exactly one instance is open)"))
     else:
-        raise NxError("scope '%s' unknown" % scope, "model | loads | results | catalog | api | docs | library | status | instances")
+        raise NxError("scope '%s' unknown" % scope, "model | loads | results | structure | catalog | api | docs | library | status | instances")
 
 
 # ------------------------------------------------------------------ model

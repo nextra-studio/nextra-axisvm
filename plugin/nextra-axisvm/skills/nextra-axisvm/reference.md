@@ -8,12 +8,12 @@ line. The tools run on your computer, on the AxisVM model you have open. Every c
 | Tool | What it does |
 |---|---|
 | `view` | A picture: the model with handle tags (n5, l12, d3) and a grid to zoom into, results as colours, or a screenshot of AxisVM's own window. |
-| `query` | Text, cheapest first: the model, loads, results (displacements, reactions, forces, envelopes, steel and timber utilisation), the catalogue, AxisVM's own API, docs, AxisVM's state and open dialogs, instances. |
+| `query` | Text, cheapest first: the model, loads, results (displacements, reactions, forces, envelopes, steel and timber utilisation), the structure check (loose ends, columns on beams, odd levels, duplicates, loose parts), the catalogue, AxisVM's own API, docs, AxisVM's state and open dialogs, instances. |
 | `edit` | Changes the model with short shorthand lines (one undo step); runs analyses (linear, nonlinear, vibration, buckling); imports and exports DXF, IFC, AXS, PDF and Rhino geometry; opens, saves and starts models. |
 | `run` | Python on the open model (PyAxisVM, raw COM and verified helpers) for what the shorthand does not cover; one undo step. |
 | `undo` | Back to before a checkpoint, or the last N steps, through AxisVM's own undo (refuses if you edited in AxisVM since). |
 | `memory` | Your preferences, workflows, learned rules, scripts and the open model's project note, kept outside the plugin. |
-| `ops` | The command line's typed functions (geometry, members, loads, design, analysis and AxisVM's window: tab, show, view, show_selected); one undo step per call or per batch. |
+| `ops` | The command line's typed functions (geometry, members, surfaces, loads, design, mesh, analysis, checks, questions, files and AxisVM's window: tab, show, view, show_selected); one undo step per call or per batch. |
 
 ### Arguments
 
@@ -30,9 +30,9 @@ line. The tools run on your computer, on the AxisVM model you have open. Every c
 - `scale` (number)
 - `size` (list): [w,h] px, default 800x600
 
-**`query`**: Text, cheapest first. model: summary → list (filter 'type:beam' 'l3 d1' 'section:IPE*' 'vertical' 'sel' 'bbox:…') → level:'detail'. loads: cases, loads per case (filter 'case:G'), combinations. results: case|combo, kind summary|displacements|reactions|forces|surface|design (steel/timber utilisation); combo:'envelope:uls'|'envelope:sls' = max/min with the governing combination. catalog: 'IPE 3*' | 'material C30*'. api: the open AxisVM's COM type library ('families' = the whole API by area with Nextra's route; 'family:design'; 'line load'; 'IAxisVMLoads.AddBeamDistributed'; 'RSurfaceAttr'). context: one call for a task (filter: the task in words) → the matching shorthand lines, library scripts and, if needed, API members, under max_bytes. docs, library, status (works while AxisVM is busy; shows dialogs with a screenshot; answer:'<button>' presses it), instances.
+**`query`**: Text, cheapest first. model: summary → list (filter 'type:beam' 'l3 d1' 'section:IPE*' 'vertical' 'sel' 'bbox:…') → level:'detail'. loads: cases, loads per case (filter 'case:G'), combinations. results: case|combo, kind summary|displacements|reactions|forces|surface|design (steel/timber utilisation); combo:'envelope:uls'|'envelope:sls' = max/min with the governing combination. structure: the frame checked from its numbers (member ends meeting nothing or lying on a member with no node, columns on beams, beams on a level of their own, members placed twice, loose parts with no support); run it after building or changing a structure. catalog: 'IPE 3*' | 'material C30*'. api: the open AxisVM's COM type library ('families' = the whole API by area with Nextra's route; 'family:design'; 'line load'; 'IAxisVMLoads.AddBeamDistributed'; 'RSurfaceAttr'). context: one call for a task (filter: the task in words) → the matching shorthand lines, library scripts and, if needed, API members, under max_bytes. docs, library, status (works while AxisVM is busy; shows dialogs with a screenshot; answer:'<button>' presses it), instances.
 
-- `scope` (model | loads | results | catalog | api | context | docs | library | status | instances)
+- `scope` (model | loads | results | structure | catalog | api | context | docs | library | status | instances)
 - `instance` (string): bind this session to the AxisVM with this file open (or pid); sticky; accepted by every tool
 - `filter` (string)
 - `level` (summary | list | detail)
@@ -95,7 +95,7 @@ line. The tools run on your computer, on the AxisVM model you have open. Every c
 - `doc` (string)
 - `when` (string)
 
-**`ops`**: Typed AxisVM functions (the Nexiy command line's 43: geometry, members, surfaces, supports, loads, design, analysis, and AxisVM's window: tab, show (a result as contours / diagrams), view (direction, wireframe / rendered), show_selected). list → functions with typed slots + the model's cases, combinations, sections, materials; elements → targetable handles; run {fn, args, targets} or a batch run {calls:[{fn,args,targets},…]} = ONE undo step ('$2' = what call 2 made; atomic:true = all or nothing). Each call runs as one shorthand line (shown in the reply).
+**`ops`**: Typed AxisVM functions (the Nexiy command line's 55: geometry incl. rotate / polar copies, members, surfaces and holes, supports, loads, design, mesh, analysis, structure_check, questions (model, loads, catalog, results), files (save, import, export), and AxisVM's window: tab, show (a result as contours / diagrams), view (direction, wireframe / rendered), show_selected). list → functions with typed slots + the model's cases, combinations, sections, materials; elements → targetable handles; run {fn, args, targets} or a batch run {calls:[{fn,args,targets},…]} = ONE undo step ('$2' = what call 2 made; atomic:true = all or nothing). Each call runs as one shorthand line (shown in the reply).
 
 - `action` (list | elements | selection | run)
 - `fn` (string)
@@ -108,7 +108,7 @@ line. The tools run on your computer, on the AxisVM model you have open. Every c
 
 ## Every command (the `ops` tool and the command line)
 
-The same 43 functions are typed in the panel's Command mode or called by an AI app with `ops {action:'run', fn, args, targets}`. Each one with its inputs: the Commands page.
+The same 55 functions are typed in the panel's Command mode or called by an AI app with `ops {action:'run', fn, args, targets}`. Each one with its inputs: the Commands page.
 
 | Function | What it does | Example | Makes |
 |---|---|---|---|
@@ -120,10 +120,13 @@ The same 43 functions are typed in the panel's Command mode or called by an AI a
 | `rigid` | make lines one rigid body | `rigid l10-l12` | l10-l12 move as one rigid body |
 | `set` | change the section, material or type of members | `set l1-l4 sec=IPE 360` | l1-l4 become IPE 360 (targets also take filters: section:IPE 300) |
 | `arc` | a true circle-arc member | `arc 0,0,0 3,0,1.5 6,0,0 sec=IPE 200 mat=S 235` | a circular arch member |
+| `add_section` | add a cross-section to the model's list without placing it | `sec HEB 300` | HEB 300 in the model's section list |
+| `add_material` | add a material to the model's list without using it yet | `mat GL 24h` | GL 24h in the model's material list |
 | `slab` | a slab | `slab 0,0,3 6,0,3 6,5,3 0,5,3 t=0.2 mat=C30/37` | a 6 × 5 m slab, 200 mm |
 | `wall` | a wall | `wall 0,0,0 6,0,0 6,0,3 0,0,3 t=0.25 mat=C30/37` | a 6 m × 3 m wall |
 | `shell` | a shell | `shell l1-l4 t=0.15` | a shell on the closed loop l1-l4 |
 | `membrane` | a membrane | `membrane 0,0,0 4,0,0 4,4,0 t=0.1` | a triangular membrane |
+| `hole` | an opening in a slab, wall or shell, from its corner points | `hole d1 2,2,0 3,2,0 3,3,0 2,3,0` | a 1 x 1 m opening in d1 |
 | `support` | supports at nodes or along lines | `support n1 n2 pinned` | pinned supports at n1 and n2 |
 | `case` | create a load case, optionally with the self-weight of all elements | `case G self` | load case G with self-weight |
 | `self_weight` | self-weight of all elements into a load case | `load G self` | self-weight into G |
@@ -144,14 +147,23 @@ The same 43 functions are typed in the panel's Command mode or called by an AI a
 | `move` | move members, surfaces or nodes by dx/dy/dz; attached members stretch | `move l5 dz=0.5` | l5 0.5 m up (sel: what is selected in AxisVM) |
 | `copy` | copy members and surfaces by dx/dy/dz | `copy l1-l6 dx=6 n=3` | three copies, 6 m apart |
 | `mirror` | a mirrored copy of members and surfaces about a plane x=…, y=… or z=… | `mirror l1-l6 x=6` | a mirrored copy about x = 6 |
+| `rotate` | turn members, surfaces or nodes about an axis parallel to x, y or z | `rotate l1-l4 angle=30 n=11` | 11 copies of l1-l4, each turned 30° further about z |
 | `design` | make beams steel | `design timber l1 braced` | l1 as a timber design member (cross-section checks) |
 | `design_check` | steel and timber design check after an analysis | `design_check` | utilisation of every design member; AxisVM opens its design tab |
 | `select` | select elements in AxisVM | `select l3 d1` | selects l3 and d1 in AxisVM (or section:HEB*: every HEB) |
 | `delete` | delete elements; AxisVM renumbers the rest | `delete d2` | deletes slab d2 |
 | `intersect` | intersect lines so crossing members connect | `intersect` | connects crossing lines |
+| `mesh` | mesh the surfaces | `mesh size=0.5 d1` | d1 meshed at 0.5 m |
+| `structure_check` | check the frame from its numbers | `structure_check` | a list of loose ends, columns on beams, odd levels, duplicates |
 | `analyze` | run an analysis | `analyze kind=linear` | linear analysis (meshes first) |
 | `results` | answer | `results of=ULS` | max displacement, reactions and member forces of ULS |
+| `model` | answer | `model filter=type:beam` | one line per beam |
+| `loads` | answer | `loads case=Q` | the loads of case Q |
+| `catalog` | answer | `catalog filter=IPE 3*` | IPE 300, IPE 330, IPE 360 |
 | `tab` | open a tab of AxisVM's window | `tab name=loads` | AxisVM shows the Loads tab |
 | `show` | show a result in AxisVM's window | `show result=my of=ULS display=diagram` | My diagrams of ULS in AxisVM |
 | `view` | AxisVM's view | `view direction=top render=wireframe` | top view, lines only |
 | `show_selected` | show only the selected elements in AxisVM's window, or everything again | `show_selected only=true` | only the selection is drawn |
+| `save` | save the model as an AxisVM file | `save path=C:/Work/frame.axs` | the model saved there |
+| `export` | export the model to DXF | `export path=C:/Work/frame.dxf` | a DXF of the model |
+| `import` | import a file into the open model | `import path=C:/Work/plan.dxf` | the DXF's lines in the model |

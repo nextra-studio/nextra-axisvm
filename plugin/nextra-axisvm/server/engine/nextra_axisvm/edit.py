@@ -799,7 +799,7 @@ def op(ctx, line, dry):
         R = sum((x - y) ** 2 for x, y in zip(P[0], c)) ** 0.5
         return "arc l%d (%s, R=%s m, %s deg)" % (lid, kind or "line", num(R, 3), num(math.degrees(sweep), 1))
 
-    if word in ("move", "copy", "mirror"):
+    if word in ("move", "copy", "mirror", "rotate"):
         return _transform(ctx, word, toks, kv)
 
     if word == "design":
@@ -831,7 +831,7 @@ def op(ctx, line, dry):
             "" if len(ids) == len(lids) else " — %d made" % len(ids))
 
     raise NxError("unknown action '%s'" % word,
-                  "units tol use mat sec node beam column rib truss line plate slab shell wall membrane hole support release case load combo group delete set select intersect split design arc move copy mirror panel rigid")
+                  "units tol use mat sec node beam column rib truss line plate slab shell wall membrane hole support release case load combo group delete set select intersect split design arc move copy mirror rotate panel rigid")
 
 
 SURF_KIND = {"plate": "plate", "shell": "shell", "membrane": "membrane", "membrane-strain": "membrane_strain"}
@@ -842,21 +842,54 @@ def _transform(ctx, word, toks, kv):
          move l1 l2 d3 n7 dx=0 dy=0 dz=0.5     the nodes move; members attached to them stretch (arcs move whole)
          copy l1-l4 d1 dx=6 [n=3]              n copies, each dx/dy/dz further; type, section, material, thickness kept
          mirror l1-l4 d1 x=6                   a mirrored copy about the plane x=6 (or y=…, z=…)
+         rotate l1-l4 d1 angle=90 [about=z] [cx= cy= cz=] [n=3]
+                                               turn about an axis parallel to x, y or z (default z) through the centre
+                                               (default: the middle of the targets' box); n = turned copies, each further
        Copies carry geometry and element properties only: supports, loads, releases and local axes are not copied."""
     m = ctx.m
     _handles_only(toks, word)
-    _only(kv, word, ("dx", "dy", "dz", "n") if word != "mirror" else ("x", "y", "z"))
+    _only(kv, word, ("x", "y", "z") if word == "mirror" else ("angle", "about", "cx", "cy", "cz", "n") if word == "rotate"
+          else ("dx", "dy", "dz", "n"))
     lids = check_ids(m, "l", handles([t for t in toks if _is(t, "l")], "l") or [])
     dids = check_ids(m, "d", handles([t for t in toks if _is(t, "d")], "d") or [])
-    nids = check_ids(m, "n", handles([t for t in toks if _is(t, "n")], "n") or []) if word == "move" else []
-    if word != "move" and any(_is(t, "n") for t in toks):
+    turn_in_place = word == "rotate" and "n" not in kv
+    nids = check_ids(m, "n", handles([t for t in toks if _is(t, "n")], "n") or []) if word == "move" or turn_in_place else []
+    if not (word == "move" or turn_in_place) and any(_is(t, "n") for t in toks):
         raise NxError("%s takes lines lN and domains dN (nodes come with them)" % word)
     if not (lids or dids or nids):
         raise NxError("%s: give the elements (l1 l2 d1%s)" % (word, " n5" if word == "move" else ""),
                       "move l1 dz=0.5 · copy l1-l4 d1 dx=6 n=3 · mirror l1-l4 x=6")
     snap = Snapshot(m, loads=False)
     try:
-        if word == "mirror":
+        if word == "rotate":
+            if "angle" not in kv:
+                raise NxError("rotate: give angle= in degrees (+ = counter-clockwise looking down the axis)")
+            ang = math.radians(float(kv["angle"]))
+            about = str(kv.get("about", "z")).lower()
+            if about not in ("x", "y", "z"):
+                raise NxError("rotate: about=x | y | z")
+            pts_ = [snap.nodes[i] for i in nids]
+            for lid in lids:
+                pts_ += [snap.nodes[snap.lines[lid]["n1"]], snap.nodes[snap.lines[lid]["n2"]]]
+            for did in dids:
+                for lid in snap.domains[did]["lines"]:
+                    pts_ += [snap.nodes[snap.lines[lid]["n1"]], snap.nodes[snap.lines[lid]["n2"]]]
+            mid = [(min(p[j] for p in pts_) + max(p[j] for p in pts_)) / 2 for j in range(3)] if pts_ else [0, 0, 0]
+            c = [float(kv["c" + x]) * ctx.unit if kv.get("c" + x) not in (None, "") else mid[j] for j, x in enumerate("xyz")]
+            ax_i = "xyz".index(about)
+            u_, v_ = [(1, 2), (2, 0), (0, 1)][ax_i]
+            n = int(kv.get("n", 1))
+            if n < 1 or n > 100:
+                raise NxError("n= (turned copies) 1..100")
+
+            def turn(p, a_):
+                q = list(p)
+                du, dv = p[u_] - c[u_], p[v_] - c[v_]
+                q[u_] = c[u_] + du * math.cos(a_) - dv * math.sin(a_)
+                q[v_] = c[v_] + du * math.sin(a_) + dv * math.cos(a_)
+                return tuple(q)
+            Ts = [lambda p, k_=k_: turn(p, ang * k_) for k_ in range(1, n + 1)]
+        elif word == "mirror":
             if len(kv) != 1:
                 raise ValueError
             ax_, c = next(iter(kv.items()))
@@ -872,7 +905,7 @@ def _transform(ctx, word, toks, kv):
             Ts = [lambda p, k_=k_: tuple(v + d[j] * k_ for j, v in enumerate(p)) for k_ in range(1, n + 1)]
     except ValueError:
         raise NxError("%s: numbers expected" % word, "mirror l1 x=6 (one plane) · copy l1 dx=6 n=2 · move l1 dz=0.5")
-    if word == "move":
+    if word == "move" or turn_in_place:
         nodes = set(nids)
         for lid in lids:
             nodes |= {snap.lines[lid]["n1"], snap.lines[lid]["n2"]}
@@ -882,6 +915,8 @@ def _transform(ctx, word, toks, kv):
         arcs = [i for i in range(1, len(snap.lines)) if snap.lines[i]["geom"] == 1 and
                 ({snap.lines[i]["n1"], snap.lines[i]["n2"]} & nodes)]
         half = [i for i in arcs if not {snap.lines[i]["n1"], snap.lines[i]["n2"]} <= nodes]
+        if word == "rotate" and arcs:
+            raise NxError("rotate cannot turn arc(s) %s in place" % ranges(arcs, "l"), "make turned copies (n=1) and delete the originals")
         if half:
             raise NxError("move would bend arc(s) %s (only one end moves)" % ranges(half, "l"), "move the whole arc: add it to the targets")
         geo = {}
@@ -899,6 +934,9 @@ def _transform(ctx, word, toks, kv):
             g.CircleArc = ca
             m.Lines.Item[i].SetGeomData(g)
         ctx.reset_nodes()
+        if word == "rotate":
+            return "turned %d node(s) by %s° about %s through (%s); attached members follow" % (
+                len(ns), num(float(kv["angle"])), kv.get("about", "z"), ",".join(num(v, 3) for v in c))
         return "moved %d node(s)%s; attached members follow" % (len(ns), " and %d arc(s)" % len(arcs) if arcs else "")
     # copy / mirror
     allL = list(dict.fromkeys(lids + [l_ for did in dids for l_ in snap.domains[did]["lines"]]))
@@ -924,7 +962,7 @@ def _transform(ctx, word, toks, kv):
     ctx.created["l"] += made_l
     ctx.created["d"] += made_d
     return "%s: %s%s%s (geometry and element properties; supports, loads, releases not copied)" % (
-        "mirrored" if word == "mirror" else "%d cop%s" % (len(Ts), "y" if len(Ts) == 1 else "ies"),
+        "mirrored" if word == "mirror" else "%d turned cop%s" % (len(Ts), "y" if len(Ts) == 1 else "ies") if word == "rotate" else "%d cop%s" % (len(Ts), "y" if len(Ts) == 1 else "ies"),
         ranges(made_l, "l") if made_l else "", " " if made_l and made_d else "", ranges(made_d, "d") if made_d else "")
 
 

@@ -58,10 +58,13 @@ undo step in AxisVM.
 | `rigid` | make lines one rigid body | `rigid l10-l12` | l10-l12 move as one rigid body |
 | `set` | change the section, material or type of members | `set l1-l4 sec=IPE 360` | l1-l4 become IPE 360 (targets also take filters: section:IPE 300) |
 | `arc` | a true circle-arc member | `arc 0,0,0 3,0,1.5 6,0,0 sec=IPE 200 mat=S 235` | a circular arch member |
+| `add_section` | add a cross-section to the model's list without placing it | `sec HEB 300` | HEB 300 in the model's section list |
+| `add_material` | add a material to the model's list without using it yet | `mat GL 24h` | GL 24h in the model's material list |
 | `slab` | a slab | `slab 0,0,3 6,0,3 6,5,3 0,5,3 t=0.2 mat=C30/37` | a 6 × 5 m slab, 200 mm |
 | `wall` | a wall | `wall 0,0,0 6,0,0 6,0,3 0,0,3 t=0.25 mat=C30/37` | a 6 m × 3 m wall |
 | `shell` | a shell | `shell l1-l4 t=0.15` | a shell on the closed loop l1-l4 |
 | `membrane` | a membrane | `membrane 0,0,0 4,0,0 4,4,0 t=0.1` | a triangular membrane |
+| `hole` | an opening in a slab, wall or shell, from its corner points | `hole d1 2,2,0 3,2,0 3,3,0 2,3,0` | a 1 x 1 m opening in d1 |
 | `support` | supports at nodes or along lines | `support n1 n2 pinned` | pinned supports at n1 and n2 |
 | `case` | create a load case, optionally with the self-weight of all elements | `case G self` | load case G with self-weight |
 | `self_weight` | self-weight of all elements into a load case | `load G self` | self-weight into G |
@@ -82,17 +85,26 @@ undo step in AxisVM.
 | `move` | move members, surfaces or nodes by dx/dy/dz; attached members stretch | `move l5 dz=0.5` | l5 0.5 m up (sel: what is selected in AxisVM) |
 | `copy` | copy members and surfaces by dx/dy/dz | `copy l1-l6 dx=6 n=3` | three copies, 6 m apart |
 | `mirror` | a mirrored copy of members and surfaces about a plane x=…, y=… or z=… | `mirror l1-l6 x=6` | a mirrored copy about x = 6 |
+| `rotate` | turn members, surfaces or nodes about an axis parallel to x, y or z | `rotate l1-l4 angle=30 n=11` | 11 copies of l1-l4, each turned 30° further about z |
 | `design` | make beams steel | `design timber l1 braced` | l1 as a timber design member (cross-section checks) |
 | `design_check` | steel and timber design check after an analysis | `design_check` | utilisation of every design member; AxisVM opens its design tab |
 | `select` | select elements in AxisVM | `select l3 d1` | selects l3 and d1 in AxisVM (or section:HEB*: every HEB) |
 | `delete` | delete elements; AxisVM renumbers the rest | `delete d2` | deletes slab d2 |
 | `intersect` | intersect lines so crossing members connect | `intersect` | connects crossing lines |
+| `mesh` | mesh the surfaces | `mesh size=0.5 d1` | d1 meshed at 0.5 m |
+| `structure_check` | check the frame from its numbers | `structure_check` | a list of loose ends, columns on beams, odd levels, duplicates |
 | `analyze` | run an analysis | `analyze kind=linear` | linear analysis (meshes first) |
 | `results` | answer | `results of=ULS` | max displacement, reactions and member forces of ULS |
+| `model` | answer | `model filter=type:beam` | one line per beam |
+| `loads` | answer | `loads case=Q` | the loads of case Q |
+| `catalog` | answer | `catalog filter=IPE 3*` | IPE 300, IPE 330, IPE 360 |
 | `tab` | open a tab of AxisVM's window | `tab name=loads` | AxisVM shows the Loads tab |
 | `show` | show a result in AxisVM's window | `show result=my of=ULS display=diagram` | My diagrams of ULS in AxisVM |
 | `view` | AxisVM's view | `view direction=top render=wireframe` | top view, lines only |
 | `show_selected` | show only the selected elements in AxisVM's window, or everything again | `show_selected only=true` | only the selection is drawn |
+| `save` | save the model as an AxisVM file | `save path=C:/Work/frame.axs` | the model saved there |
+| `export` | export the model to DXF | `export path=C:/Work/frame.dxf` | a DXF of the model |
+| `import` | import a file into the open model | `import path=C:/Work/plan.dxf` | the DXF's lines in the model |
 
 ## Each function
 
@@ -130,6 +142,12 @@ undo step in AxisVM.
   - `type` beam (default) | rib | truss | line (geometry only)
   - also `sec`, `mat`
   - example: `arc 0,0,0 3,0,1.5 6,0,0 sec=IPE 200 mat=S 235` (a circular arch member)
+- **add_section**: add a cross-section to the model's list without placing it (catalogue or parametric).
+  - also `sec` *
+  - example: `sec HEB 300` (HEB 300 in the model's section list)
+- **add_material**: add a material to the model's list without using it yet.
+  - also `mat` *
+  - example: `mat GL 24h` (GL 24h in the model's material list)
 
 ### Surfaces
 
@@ -153,6 +171,9 @@ undo step in AxisVM.
   - `t` * thickness [m]
   - also `mat`
   - example: `membrane 0,0,0 4,0,0 4,4,0 t=0.1` (a triangular membrane)
+- **hole**: an opening in a slab, wall or shell, from its corner points (inside the surface). Acts on surfaces.
+  - `corners` * three or more corner points [[x,y,z], …] in m
+  - example: `hole d1 2,2,0 3,2,0 3,3,0 2,3,0` (a 1 x 1 m opening in d1)
 
 ### Supports
 
@@ -249,7 +270,7 @@ undo step in AxisVM.
   - `factors` * {case: factor}, e.g. {G: 1.35, Q: 1.5}
   - example: `combo ULS1 uls = 1.35 G + 1.5 Q` (ULS1 = 1.35 G + 1.5 Q)
 
-### Geometry: nodes, lines, split, move, copy, mirror
+### Geometry: nodes, lines, split, move, copy, mirror, rotate
 
 - **node**: nodes at points, nothing else (a point to build from, support or load later).
   - `points` * one or more points [[x,y,z], …] in m
@@ -274,6 +295,14 @@ undo step in AxisVM.
 - **mirror**: a mirrored copy of members and surfaces about a plane x=…, y=… or z=…. Acts on members/lines, surfaces.
   - `plane` * the mirror plane: 'x=6' | 'y=0' | 'z=3' (m)
   - example: `mirror l1-l6 x=6` (a mirrored copy about x = 6)
+- **rotate**: turn members, surfaces or nodes about an axis parallel to x, y or z (default z) through the middle of the targets (or cx, cy, cz); with n: n turned copies, each turned further (a polar array). Acts on nodes, members/lines, surfaces.
+  - `angle` * the angle in degrees (+ = counter-clockwise looking down the axis)
+  - `about` the axis: x | y | z (default z)
+  - `cx` centre x (default: the middle of the targets)
+  - `cy` centre y [m]
+  - `cz` centre z [m]
+  - `n` turned copies (default: none, the targets themselves turn)
+  - example: `rotate l1-l4 angle=30 n=11` (11 copies of l1-l4, each turned 30° further about z)
 
 ### Design
 
@@ -300,8 +329,14 @@ undo step in AxisVM.
 - **intersect**: intersect lines so crossing members connect (fixes mesh errors; not in a batch). Acts on members/lines (optional).
   - example: `intersect` (connects crossing lines)
 
-### Analysis and results
+### Analysis, checks and results
 
+- **mesh**: mesh the surfaces (all, or the targets) with a mesh size; the analysis meshes unmeshed surfaces itself, so this is for a chosen size (not in a batch). Acts on surfaces (optional).
+  - `size` mesh size (default: automatic)
+  - example: `mesh size=0.5 d1` (d1 meshed at 0.5 m)
+- **structure_check**: check the frame from its numbers: member ends that meet nothing or lie on a member with no node there, columns standing on beams, beams on a level of their own, members placed twice, loose parts with no support (changes nothing).
+  - `tol` how close counts as touching (default 0.01) [m]
+  - example: `structure_check` (a list of loose ends, columns on beams, odd levels, duplicates)
 - **analyze**: run an analysis: linear (meshes unmeshed surfaces first), vibration (frequencies) or buckling (critical load factors); not in a batch.
   - `kind` linear (default) | nonlinear (geometric, one case) | vibration | buckling
   - `case` nonlinear: the case to analyse; vibration: the case whose loads give the masses; buckling: the case whose loads buckle
@@ -311,6 +346,18 @@ undo step in AxisVM.
 - **results**: answer: maximum displacement, reactions and member forces of a case or combination (changes nothing; not in a batch).
   - `of` * case or combination name, or envelope:uls / envelope:sls (max/min with the governing combination), or design (steel/timber utilisation)
   - example: `results of=ULS` (max displacement, reactions and member forces of ULS)
+
+### Questions about the model (change nothing)
+
+- **model**: answer: what the model holds (counts, sections, materials), or one line per element matching a filter (changes nothing).
+  - `filter` handles 'l3 d1', 'type:beam', 'section:IPE*', 'vertical', 'sel', 'bbox:…' (default: the summary)
+  - example: `model filter=type:beam` (one line per beam)
+- **loads**: answer: the load cases and combinations, or the loads of one case (changes nothing).
+  - `case` a load case name (default: every case and combination)
+  - example: `loads case=Q` (the loads of case Q)
+- **catalog**: answer: search AxisVM's section and material catalogue (changes nothing).
+  - `filter` * 'IPE 3*', 'HEB*', 'material C30*', 'material GL*'
+  - example: `catalog filter=IPE 3*` (IPE 300, IPE 330, IPE 360)
 
 ### AxisVM's window: tabs, results, view
 
@@ -333,6 +380,18 @@ undo step in AxisVM.
   - `only` true (default): only the selection · false: every element
   - example: `show_selected only=true` (only the selection is drawn)
 
+### Files: save, import, export
+
+- **save**: save the model as an AxisVM file (.axs).
+  - `path` * the file, e.g. C:/Work/frame.axs
+  - example: `save path=C:/Work/frame.axs` (the model saved there)
+- **export**: export the model to DXF (.dxf) or IFC (.ifc).
+  - `path` * the file, e.g. C:/Work/frame.dxf
+  - example: `export path=C:/Work/frame.dxf` (a DXF of the model)
+- **import**: import a file into the open model: DXF, IFC, AxisVM (.axs) or Rhino geometry (.json from the Rhino exporter); one undo step.
+  - `path` * the file
+  - example: `import path=C:/Work/plan.dxf` (the DXF's lines in the model)
+
 ## For AI apps: the ops tool
 
 The same functions are the `ops` tool of the MCP server (on by default; `NEXTRA_OPS=0` hides it). One function:
@@ -343,6 +402,7 @@ ops {action:'run', fn:'line_load', args:{case:'Q', qz:-6}, targets:['l1-l4']}
 
 `ops {action:'run', calls:[{fn, args, targets}, …]}` runs several functions as ONE undo step. A target `$2` means what
 call 2 made, for example beams and then loads on them. A failing call is reported and the others are kept, unless
-`atomic: true` is given. `delete`, `intersect`, `analyze`, `design_check`, `results` and the window functions (`tab`,
-`show`, `view`, `show_selected`) run on their own, not in a batch. `ops {action:'list'}` returns this menu as JSON with
+`atomic: true` is given. `delete`, `intersect`, `mesh`, `analyze`, `design_check`, `structure_check`, `results`, the questions
+(`model`, `loads`, `catalog`), the files (`save`, `import`, `export`) and the window functions (`tab`, `show`, `view`,
+`show_selected`) run on their own, not in a batch. `ops {action:'list'}` returns this menu as JSON with
 the model's cases, combinations, sections and materials.
