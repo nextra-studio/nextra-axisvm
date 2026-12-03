@@ -1,0 +1,216 @@
+"""edit {mesh|analyze}: meshing, linear analysis (with the Model.axs guard) and vibration / buckling (split out of edit.py, phase R)."""
+import os
+import re
+import time
+
+from . import comkit as k
+from . import conn, undo
+from .core import STATE, NxError, num, ranges
+from .modeldata import Snapshot
+
+
+def mesh(s, spec, r, size=None):
+    """Mesh domains in ONE AxisVM call (GenerateMeshOnSelectedDomains), so neighbouring domains are meshed together
+    and share the nodes on their common edges. spec 'all' | 'd1 d2' | number (size for all). One size for the call:
+    the given one, else the finest default of the domains. Returns meshed ids."""
+    a = conn.ax()
+    m = s.model
+    if isinstance(spec, (int, float)):
+        size, spec = float(spec), "all"
+    spec = str(spec or "all")
+    mm = re.search(r"size=([\d.]+)", spec)
+    if mm:
+        size = float(mm.group(1))
+    from .edit import check_ids, handles          # edit imports this module
+    ids = handles([t for t in spec.split() if t.startswith("d")], "d") or list(range(1, m.Domains.Count + 1))
+    if not ids:
+        return []
+    check_ids(m, "d", ids)
+    size = float(size) if size else min(default_mesh_size(s, d) for d in ids)
+    p = a.RDomainMeshParameters()
+    p.MeshSize = size
+    p.MeshType = a.mtAdaptive
+    p.MeshGeometryType = a.mgtMixedQuadTriangle
+    p.QuadMeshQuality = 5
+    keep = _save_selection(m)                  # AxisVM clears the selection when it meshes; give the user's back
+    try:
+        m.SelectAll(a.lbFalse)
+        for did in ids:
+            m.Domains.Selected[did] = a.lbTrue
+        res = m.Domains.GenerateMeshOnSelectedDomains(p)
+    finally:
+        _restore_selection(m, keep)
+    done = [d for d in ids if m.Domains.Item[d].MeshExists]
+    failed = [d for d in ids if d not in done]
+    if failed:
+        bad = [x for x in (res[-2] if isinstance(res, tuple) and len(res) > 1 and isinstance(res[-2], (list, tuple)) else ()) if x]
+        r.line("mesh failed for %s%s" % (ranges(failed, "d"), ": check lines " + " ".join("l%d" % x for x in bad) +
+                                         " (overlapping or unconnected; try ops 'intersect')" if bad else " (%s)" % (res,)))
+    if done:
+        r.line("meshed %s%s (size %s m)" % (ranges(done, "d"), " together" if len(done) > 1 else "", num(size)))
+    return done
+
+
+def _ids(got):
+    return list(got[0] or ()) if isinstance(got, tuple) else list(got or ())
+
+
+def _save_selection(m):
+    """Selected domains and nodes by id, lines by their end nodes (meshing renumbers lines)."""
+    sel = {"d": [], "n": [], "l": set()}
+    try:
+        sel["d"] = _ids(m.Domains.GetSelectedItemIds())
+        sel["n"] = _ids(m.Nodes.GetSelectedNodes())
+        lids = _ids(m.Lines.GetSelectedItemIds())
+        if lids:
+            sel["l"] = {frozenset((d.NodeId1, d.NodeId2)) for d in m.Lines.BulkGetLineData(lids)[0]}
+    except Exception:
+        pass
+    return sel
+
+
+def _restore_selection(m, sel):
+    a = conn.ax()
+    try:
+        m.SelectAll(a.lbFalse)
+        for did in sel["d"]:
+            m.Domains.Selected[did] = a.lbTrue
+        if sel["n"]:
+            m.Nodes.BulkSelect(sel["n"], a.lbTrue)
+        if sel["l"]:
+            n = m.Lines.Count
+            for lid, d in enumerate(m.Lines.BulkGetLineData(list(range(1, n + 1)))[0], 1):
+                if frozenset((d.NodeId1, d.NodeId2)) in sel["l"]:
+                    m.Lines.Selected[lid] = a.lbTrue
+        m.Refresh()
+    except Exception:
+        pass
+
+
+def default_mesh_size(s, did):
+    from .core import cfg
+    if cfg("mesh_size"):
+        return float(cfg("mesh_size"))
+    snap = STATE.get("snap_mesh") or Snapshot(s.model, loads=False)
+    STATE["snap_mesh"] = snap
+    area, *_ = snap.domain_info(did) if did < len(snap.domains) else (1.0,)
+    return max(0.25, min(1.0, (area ** 0.5) / 8 if area else 0.5))
+
+
+def _check_writable(path):
+    """AxisVM writes the model and result files next to the model during analysis. An unwritable folder stops it at a
+    modal 'File save error' dialog and the analysis returns only 'failed (0)', so check first."""
+    if not path:
+        return
+    if STATE.get("new_over") == os.path.normcase(os.path.abspath(path)):
+        raise NxError("this new model is still named %s, an existing file: the analysis would save over it" % path,
+                      "ask the user where to save, then edit {save:'C:/…/model.axs'} and analyze again")
+    folder = os.path.dirname(path)
+    probe = os.path.join(folder or ".", "~nextra_write_test.tmp")
+    try:
+        with open(probe, "w") as f:
+            f.write("x")
+        os.remove(probe)
+        if os.path.exists(path) and not os.access(path, os.W_OK):
+            raise PermissionError(13, "the file is read-only")
+    except OSError as e:
+        raise NxError("AxisVM cannot write next to the model file %s (%s); the analysis would stop at a "
+                      "'File save error' dialog" % (path, e.strerror or e),
+                      "ask the user where to save, then edit {save:'C:/…/model.axs'} and analyze again")
+
+
+EIGEN = {}          # set by run(): analysis_case, modes (edit args used only by eigen analyses)
+
+
+def eigen(s, kind, r):
+    """Vibration (frequencies, masses from the element self-weight) or buckling (critical load factors of a case),
+    then the first results in the reply. Hand-checked: cantilever frequency and Euler load."""
+    a = conn.ax()
+    m = s.model
+    case = EIGEN.get("analysis_case")
+    if not case:
+        raise NxError("%s needs analysis_case:'<load case>'" % kind,
+                      "vibration: the case whose loads/self-weight give the masses · buckling: the case whose loads buckle")
+    cid, _ = k.load_case(m, case, create=False)
+    n = int(EIGEN.get("modes") or (6 if kind == "vibration" else 3))
+    _check_writable(m.FileName)
+    undo.analysed()
+    ui = a.cuiNoUserInteractionWithAutoCorrectNoShow
+    if kind == "vibration":
+        p = k.rec("RVibration", LoadCase=cid, Iterations=50, ModeShapes=n, EigenValueConvergence=1e-10,
+                  EigenVectorConvergence=1e-5, ConvertLoadsToMasses=a.lbTrue, ConcentratedMasses=a.lbTrue,
+                  ElementMasses=a.lbFalse, MassComponentX=a.lbTrue, MassComponentY=a.lbTrue, MassComponentZ=a.lbTrue)
+        # masses = the case's loads (self-weight in G) converted: a 3 m IPE 300 cantilever gives 10.72 / 39.89 Hz,
+        # hand 10.78 / 40.1. ElementMasses on top counts the mass again (6.19 Hz), so it stays off (2026-12-03).
+        rc = m.Calculation.Vibration(p, ui)
+        at, unit = a.atLinearVibration, "Hz"
+    else:
+        p = k.rec("RBuckling", LoadCase=cid, Iterations=50, ModeShapes=n, EigenValueConvergence=1e-10,
+                  EigenVectorConvergence=1e-5)
+        rc = m.Calculation.Buckling(p, ui)
+        at, unit = a.atBuckling, ""
+    c = k.code(rc)
+    if c != a.lbTrue and c != 1:
+        from . import win
+        dlg = win.dialogs(s.pid) if s.pid else []
+        raise NxError("%s analysis failed (%s)%s" % (kind, c, "; AxisVM shows: " + "; ".join(t for t, _ in dlg) if dlg else ""),
+                      "check supports (mechanism?) and that the case has loads or self-weight; query {scope:'status'}")
+    R = m.Results
+    vals = []
+    for rcase in range(int(R.ResultCaseCount[at]), 0, -1):          # the result case of this load case, newest first
+        try:
+            par = (R.GetVibrationParameters if kind == "vibration" else R.GetBucklingParameters)(rcase, p)
+            rec_ = par[0] if isinstance(par, (tuple, list)) else p
+            if int(getattr(rec_, "LoadCase", cid)) != cid:
+                continue
+        except Exception:
+            pass
+        res = R.GetAllFrequencies(at, rcase) if kind == "vibration" else R.GetAllNcr(rcase)
+        if k.code(res) and k.code(res) > 0:
+            vals = [float(x) for x in res[0]][:n]
+            break
+    r.line("%s analysis of case %s done: %s" % (kind, case, ", ".join(
+        ("mode %d %s %s" % (i, num(v, 4), unit)).strip() for i, v in enumerate(vals, 1)) or "no modes returned"))
+    if kind == "buckling" and vals:
+        r.line("factor < 1: the loads of %s exceed the first buckling load (Ncr = factor × load)" % case
+               if min(vals) < 1 else "the loads of %s times %s reach the first buckling load" % (case, num(min(vals), 4)))
+    r.line("mode shapes: view {target:'axisvm'} after selecting the result in AxisVM")
+
+
+def analyze(s, kind, mesh_size, r):
+    a = conn.ax()
+    m = s.model
+    kind = (kind or "linear").lower()
+    STATE.pop("snap_mesh", None)
+    unmeshed = [i for i in range(1, m.Domains.Count + 1) if not m.Domains.Item[i].MeshExists]
+    if unmeshed:
+        with undo.step(s, "Nextra mesh", r, quiet=True, report=False):
+            mesh(s, " ".join("d%d" % i for i in unmeshed) + (" size=%s" % mesh_size if mesh_size else ""), r)
+    calc = m.Calculation
+    ui = a.cuiNoUserInteractionWithAutoCorrectNoShow
+    if kind.startswith("lin"):
+        _check_writable(m.FileName)
+        undo.analysed()
+        try:
+            rc = calc.LinearAnalysis(ui)
+        except Exception as e:
+            # AxisVM 27: the first analysis after start can fail once with E_UNEXPECTED ('Catastrophic failure');
+            # the same call succeeds right after (seen 1 of 2 regress runs, 2026-12-02)
+            if conn.hresult(e) != -2147418113:
+                raise
+            time.sleep(1)
+            rc = calc.LinearAnalysis(ui)
+    elif kind.startswith("non"):
+        raise NxError("nonlinear analysis needs parameters", "use run with model.Calculation.NonLinearAnalysis(params, %d); see query {scope:'api', filter:'RNonLinearAnalysis'}" % ui)
+    elif kind.startswith(("vib", "buck")):
+        return eigen(s, "vibration" if kind.startswith("vib") else "buckling", r)
+    else:
+        raise NxError("analyze: linear | vibration | buckling (nonlinear through run)")
+    code = k.code(rc)
+    if code != a.lbTrue and code != 1:
+        from . import win
+        dlg = win.dialogs(s.pid) if s.pid else []
+        raise NxError("linear analysis failed (%s)%s" % (conn.error_name(code) if isinstance(code, int) else code,
+                                                      "; AxisVM shows: " + "; ".join(t for t, _ in dlg) if dlg else ""),
+                      "check supports (mechanism?), meshes, and AxisVM's messages; query {scope:'status'}")
+    r.line("linear analysis done. Results: query {scope:'results', case:'…'|combo:'…'} · picture: view {target:'axisvm'}")

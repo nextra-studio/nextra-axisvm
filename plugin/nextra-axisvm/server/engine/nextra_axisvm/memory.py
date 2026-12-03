@@ -8,53 +8,16 @@
   memory/library/         scripts saved by the AI (run save_as / memory save_script)
 Nothing here is overwritten by plugin updates. Files starting with "_" are templates.
 """
-import glob
 import json
 import os
 import re
-import shutil
 import time
 from collections import Counter
 
-from .core import APPDIR, ENGINE_DIR, STATE, NxError, cfg, trunc
+from .core import STATE, NxError, trunc
+from .store import user_dir, mem_dir, _p, _read, _write, meta, _slug, workflow_files  # noqa: F401 (memory.<name> for every caller)
 
 PREFS_CAP, RULES_CAP = 1500, 2000
-
-
-def user_dir():
-    d = cfg("user_dir") or os.path.join(APPDIR, "user")
-    for sub in ("workflows", "scripts"):
-        os.makedirs(os.path.join(d, sub), exist_ok=True)
-    _seed(d)
-    return d
-
-
-def mem_dir():
-    d = cfg("memory_dir") or os.path.join(APPDIR, "memory")
-    os.makedirs(os.path.join(d, "library"), exist_ok=True)
-    return d
-
-
-def _p(f):
-    return os.path.join(mem_dir(), f)
-
-
-def _read(p):
-    try:
-        with open(p, encoding="utf-8-sig") as f:
-            return f.read()
-    except OSError:
-        return ""
-
-
-def _write(p, text):
-    existed = os.path.exists(p)
-    if existed:
-        shutil.copyfile(p, p + ".bak")
-    os.makedirs(os.path.dirname(p), exist_ok=True)
-    with open(p, "w", encoding="utf-8", newline="\n") as f:
-        f.write(text)
-    return ("updated " if existed else "saved ") + p + (" (previous version: .bak)" if existed else "")
 
 
 # ------------------------------------------------------------------ mistakes
@@ -130,21 +93,6 @@ def set_prefs(text):
     return _write(os.path.join(user_dir(), "preferences.md"), new)
 
 
-def meta(text, key):
-    for l in text.replace("\r", "").split("\n")[:12]:
-        m = re.match(r"^\s*" + re.escape(key) + r"\s*:\s*(.+?)\s*$", l, re.I)
-        if m:
-            return m.group(1)
-    return None
-
-
-def _slug(s):
-    s = re.sub(r"[^\w\-]+", "_", (s or "").strip()).strip("_")
-    if not s:
-        raise NxError("name required")
-    return s
-
-
 def save_workflow(name, text, when):
     text = (text or "").replace("\r\n", "\n").strip()
     if not meta(text, "when"):
@@ -154,219 +102,6 @@ def save_workflow(name, text, when):
     if len(text) > 4000:
         raise NxError("workflow exceeds 4000 chars", "keep steps and checks concise; long code belongs in a library script")
     return _write(os.path.join(user_dir(), "workflows", _slug(name) + ".md"), text + "\n")
-
-
-def workflow_files():
-    return sorted(f for f in glob.glob(os.path.join(user_dir(), "workflows", "*.md")) if not os.path.basename(f).startswith("_"))
-
-
-# ------------------------------------------------------------------ library
-def lib_dirs():
-    dirs = [os.path.join(mem_dir(), "library"), os.path.join(user_dir(), "scripts"), os.path.join(skill_dir() or "", "library")]
-    dirs += list(cfg("library_dirs") or [])
-    seen, out = set(), []
-    for d in dirs:
-        if d and os.path.isdir(d) and d.lower() not in seen:
-            seen.add(d.lower())
-            out.append(d)
-    return out
-
-
-def lib_files():
-    for d in lib_dirs():
-        for f in sorted(glob.glob(os.path.join(d, "**", "*.py"), recursive=True))[:400]:
-            yield f
-
-
-def lib_summary(path):
-    for l in _read(path).splitlines()[:25]:
-        t = l.strip().strip("\"'#/* ")
-        if len(t) > 3 and not t.startswith(("import", "from ", "!", "r:")):
-            return trunc(t, 90)
-    return ""
-
-
-def lib_index(filt=None, cap=40):
-    out = []
-    for f in lib_files():
-        name = os.path.splitext(os.path.basename(f))[0]
-        s = lib_summary(f)
-        if filt and filt.lower() not in (name + " " + s).lower():
-            continue
-        if len(out) >= cap:
-            out.append("…")
-            break
-        out.append("- %s: %s" % (name, s))
-    return "\n".join(out) if out else "(empty)"
-
-
-def lib_find(name):
-    if os.path.isfile(name):
-        return name
-    n = os.path.splitext(os.path.basename(name))[0].lower()
-    hits = [f for f in lib_files() if os.path.splitext(os.path.basename(f))[0].lower() == n]
-    if not hits:
-        near = [os.path.splitext(os.path.basename(f))[0] for f in lib_files() if n in f.lower()][:5]
-        raise NxError("library script '%s' not found" % name, "similar: %s · list: query {scope:'library'}" % ", ".join(near))
-    return hits[0]
-
-
-def lib_save(name, code, doc=None):
-    name = _slug(name)
-    if doc and not code.lstrip().startswith(('"""', "'''", "#")):
-        code = '"""%s"""\n%s' % (doc, code)
-    return _write(os.path.join(mem_dir(), "library", name + ".py"), code)
-
-
-# ------------------------------------------------------------------ docs (skill files served through query docs)
-def skill_dir():
-    d = cfg("skill_dir")
-    if d and os.path.isdir(d):
-        return d
-    for rel in ("../skill/nextra-axisvm", "../skills/nextra-axisvm", "../../skills/nextra-axisvm", "skill"):
-        p = os.path.normpath(os.path.join(ENGINE_DIR, rel))
-        if os.path.isfile(os.path.join(p, "SKILL.md")):
-            return p
-    return None
-
-
-def docs(topic, r):
-    sd = skill_dir()
-    files = []
-    pref = os.path.join(user_dir(), "preferences.md")
-    user = [(pref, "preferences.md")] + [(f, "workflows/" + os.path.basename(f)) for f in workflow_files()]
-    rel = {f: rr for f, rr in user}
-    files += [f for f, _ in user]
-    if sd:
-        for f in sorted(glob.glob(os.path.join(sd, "**", "*.md"), recursive=True)):
-            files.append(f)
-            rel[f] = os.path.relpath(f, sd).replace("\\", "/")
-    if not topic:
-        for f in files:
-            if os.path.basename(f).startswith("_"):
-                continue
-            t = _read(f)
-            head = meta(t, "description") or meta(t, "when") or next((l for l in t.splitlines() if l.startswith("# ")), "")
-            r.line("- %s%s: %s" % (rel[f], " (yours)" if f in dict(user) else "", trunc(head.lstrip("# "), 100)))
-        r.line("skill folder: %s (Rhino exporter: %s)" % (sd, os.path.join(sd or "", "rhino", "rhino_export.py")))
-        r.line("read: query {scope:'docs', filter:'shorthand'} · a section: 'shorthand#loads' · a keyword")
-        return
-    section = None
-    if "#" in topic:
-        topic, section = topic.split("#", 1)
-    want = topic if topic.endswith(".md") else topic + ".md"
-    hit = next((f for f in files if rel[f].lower() == want.lower()), None) or \
-        next((f for f in files if os.path.splitext(os.path.basename(f))[0].lower() == topic.lower()), None)
-    if hit and not section:
-        r.line(_read(hit).rstrip())
-        return
-    kw = (section or topic).lower()
-    n = 0
-    for f in ([hit] if hit else files):
-        lines = _read(f).splitlines()
-        for i, l in enumerate(lines):
-            if not l.startswith("#") or kw not in l.lower():
-                continue
-            lvl = len(l) - len(l.lstrip("#"))
-            j = i + 1
-            while j < len(lines) and not (lines[j].startswith("#") and len(lines[j]) - len(lines[j].lstrip("#")) <= lvl):
-                j += 1
-            r.line("[%s]\n%s" % (rel[f], "\n".join(lines[i:min(j, i + 80)])))
-            n += 1
-            if n >= 3:
-                return
-    if n == 0:
-        r.line("no doc section matches '%s'. Files: %s" % (kw, ", ".join(rel[f] for f in files)))
-
-
-# ------------------------------------------------------------------ task context (phase G1)
-_STOP = set("the a an and or of to in on at for with by from into onto it its this that these those all every some make add put "
-            "create set get show give use do please my me model axisvm want need new".split())
-_SYN = {"udl": "load", "distributed": "load", "girder": "beam", "joist": "beam", "post": "column", "pillar": "column",
-        "floor": "slab", "deck": "slab", "plate": "slab", "brace": "truss", "diagonal": "truss", "hinge": "release",
-        "pin": "pinned", "fix": "fixed", "clamp": "fixed", "dead": "self", "permanent": "self", "imposed": "case",
-        "live": "case", "combination": "combo", "deflection": "displacement", "reaction": "support", "steel": "s",
-        "concrete": "c30", "wood": "timber", "glulam": "timber"}
-
-
-def _task_words(t):
-    out = []
-    for w in re.split(r"[^a-z0-9]+", (t or "").lower()):
-        if len(w) < 3 or w in _STOP:
-            continue
-        w = w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith(("ss", "is", "us")) else w
-        out.append(w)
-        if w in _SYN:
-            out.append(_SYN[w])
-    return list(dict.fromkeys(out))
-
-
-def context(task, max_bytes=4000):
-    """One call for a task: the shorthand lines, library scripts and API members that match its words, under a byte budget,
-    with the next calls. Replaces several docs / api / library look-ups (as the native agent's get_task_context does, but
-    shorthand first)."""
-    ws = _task_words(task)
-    if not ws:
-        raise NxError("context needs a task in words", "query {scope:'context', filter:'two-bay steel frame with a slab and live load'}")
-
-    def hits(text):
-        t = text.lower()
-        return [w for w in ws if re.search(r"(?<![a-z0-9])" + re.escape(w), t)]
-
-    parts, sd = [], skill_dir()
-    # shorthand: the example lines of the grammar (code blocks), best first
-    lines = []
-    for name in ("shorthand.md", "shorthand-more.md"):
-        p = os.path.join(sd or "", name)
-        if not sd or not os.path.exists(p):
-            continue
-        inb = False
-        for l in _read(p).splitlines():
-            if l.startswith("```"):
-                inb = not inb
-                continue
-            if inb and l.strip():
-                lines.append((hits(l), len(lines), l.rstrip()))
-            elif not inb and "`" in l and not l.startswith(("#", "description:", "|", "- **")):
-                lines.append((hits(l), len(lines), trunc(l.strip(), 300)))     # grammar given in prose ("`design steel l1-l4` …")
-    # rare words count more ("wind" over "load"); a word on more than a tenth of the lines says little about the task
-    df = Counter(w for h, _, _ in lines for w in h)
-    common = {w for w, n in df.items() if n > max(3, len(lines) // 10)}
-    # a line with a rare word ranks above every line with common words only; common ones still fill the list
-    lines = [(sum(1.0 / df[w] for w in h) + (1.0 if set(h) - common else 0.0), bool(set(h) - common), k, l) for h, k, l in lines if h]
-    n_specific = sum(1 for _, sp, _, _ in lines if sp)
-    lines = [(sc, k, l) for sc, _, k, l in lines]
-    lines.sort(key=lambda x: (-x[0], x[1]))
-    if lines:
-        parts.append("shorthand (edit {ops:'…'}, one action per line, one undo step)%s:\n" % ("" if n_specific else ", nothing specific to this task")
-                     + "\n".join(l for _, _, l in lines[:14 if n_specific >= 4 else max(1, n_specific)]))
-    # library scripts (yours and the bundled ones)
-    libs = []
-    for f in lib_files():
-        nm = os.path.splitext(os.path.basename(f))[0]
-        sc = len(set(hits(nm.replace("_", " ") + " " + lib_summary(f))) - common)
-        if sc:
-            libs.append((sc, "- %s: %s" % (nm, lib_summary(f))))
-    libs.sort(key=lambda x: -x[0])
-    if libs:
-        parts.append("library scripts (run {lib:'name', args:{…}}):\n" + "\n".join(x for _, x in libs[:5]))
-    # API members, only when the shorthand does not cover the task well
-    if n_specific < 4:
-        try:
-            from . import apidocs
-            parts.append("API (run code; details: query {scope:'api', filter:'Interface.Member'}):\n" + trunc(apidocs.search(" ".join(ws[:6]), 6), 1500))
-        except Exception as e:
-            parts.append("API index not available here (%s)" % str(e)[:80])
-    parts.append("next: edit {ops:'…'} with lines like these (batch the whole model in one call) · more grammar: query {scope:'docs', filter:'shorthand#<section>'} · "
-                 "beyond the shorthand: a library script, then run code")
-    out, used = [], 0
-    for p in parts:
-        if used + len(p) > max_bytes:
-            out.append(trunc(p, max(200, max_bytes - used)))
-            break
-        out.append(p)
-        used += len(p) + 2
-    return "\n\n".join(out)
 
 
 # ------------------------------------------------------------------ session + tool
@@ -569,26 +304,7 @@ def run(a, r):
                       "list | save_pref | set_prefs | log_mistake | compact | set_rules | save_script | read_script | delete_script | save_workflow | project | save_project")
 
 
-README = """# NextraAxisVM: your folder
-
-Everything here is **yours**. The NextraAxisVM tools read it and pass it to the AI. Plugin updates never touch it.
-Files whose names start with `_` are templates and are ignored.
-
-| file / folder | what the AI does with it |
-|---|---|
-| `preferences.md` | read at the start of every session as standing instructions (units, naming, design code, report style) |
-| `workflows/*.md` | the list (name and `when:` line) is shown at session start; the AI opens one when your request matches |
-| `scripts/` | your Python scripts; the AI can list and run them (`run {lib:'name'}`). Put a one-line docstring at the top. |
-
-A workflow starts with a `when:` line ("when the user asks for a timber floor check"), then short numbered steps.
-"""
-
-
-def _seed(d):
-    for rel, text in (("README.md", README), ("preferences.md", "# Preferences (one `key: value` per line)\n"),
-                      (os.path.join("workflows", "_TEMPLATE.md"), "---\nwhen: <one sentence: when to use this>\n---\n1. step\n2. step\nChecks: …\n")):
-        p = os.path.join(d, rel)
-        if not os.path.exists(p):
-            os.makedirs(os.path.dirname(p), exist_ok=True)
-            with open(p, "w", encoding="utf-8", newline="\n") as f:
-                f.write(text)
+# moved in phase R; kept importable as memory.<name> for every caller
+from .library import lib_dirs, lib_files, lib_summary, lib_index, lib_find, lib_save  # noqa: E402,F401
+from .docs import skill_dir, docs, _task_words, context  # noqa: E402,F401
+_MOVED = (lib_dirs, lib_files, lib_summary, lib_index, lib_find, lib_save, skill_dir, docs, _task_words, context)
