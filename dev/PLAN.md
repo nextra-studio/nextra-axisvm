@@ -136,6 +136,14 @@ See [REPORT_FINAL_2026-12-03.md](REPORT_FINAL_2026-12-03.md): what changed, the 
       folder) and later turns get their paths; "+" or a mode change deletes it, folders older than 2 days are cleaned.
       Checked in the harness with Codex (test/harness/history.js): turn 2 named the code word and the colour of the turn-1
       picture without it being attached again. Docs: website Nexiy panel page "Chat history", README.
+- [x] From NextraRhinoGh 0.2.17 (user, 2026-12-03): (1) an Undo button under every LLM answer that changed the model, also a
+      stopped run; it undoes the run's checkpoints. The checkpoint list is now per AxisVM in instances/checkpoints-<pid>.json
+      (the CLI's own bridge/worker and the panel's worker share it; Snapshot.signature is a crc32, not hash(), which differs
+      per process). (2) The panel is borderless: the header moves it, a 5 px frame of the window's own sizes it per edge or
+      corner (WM_NCHITTEST; page strips through the polled message queue missed quick presses). (3) The reply layout
+      (bold result line, table, Check; Markdown with maths) sent with each LLM request, and the matching spacing.
+      Checked on AxisVM 27 (test/harness/undo-llm.js: 1 line, the CLI added 2, the panel's Undo back to 1) and by real
+      mouse drags (left edge: width only, bottom edge: height only, header: moves).
 - [x] LLM mode shows the run live while it works: the CLI's thinking (Codex's reasoning summaries; Claude Code only says that it
       thinks, it keeps the text), each tool call and what the tool answered, and the reply as it is written. The answer card
       then replaces it, with the same steps under ▸. Checked in the harness with Codex and Claude Code.

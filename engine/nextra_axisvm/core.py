@@ -4,7 +4,7 @@ import os
 import re
 import time
 
-VERSION = "0.2.3"
+VERSION = "0.2.4"
 APPDIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "NextraAxisVM")
 LOCALDIR = os.path.join(os.environ.get("LOCALAPPDATA") or APPDIR, "NextraAxisVM")
 ENGINE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

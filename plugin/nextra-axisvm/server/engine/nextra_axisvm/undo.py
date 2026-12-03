@@ -4,32 +4,84 @@ Every edit/run is wrapped as: snapshot → model.SaveUndo('Nextra cN …') → B
 AxisVM undo step (the user can also press Ctrl+Z in AxisVM). `undo` calls model.Undo() once per checkpoint, newest first,
 and verifies after each step that the model matches the snapshot taken before that checkpoint. If the model changed
 after the last checkpoint (a manual edit in AxisVM sits on top of the stack), it refuses unless force:true.
+
+The checkpoint list belongs to the AxisVM instance, not to one worker: it is kept in
+%APPDATA%/NextraAxisVM/instances/checkpoints-<pid>.json, so the Nexiy panel can undo what a CLI run (its own bridge and
+worker) changed, and an AI app can undo the panel's changes.
 """
 import contextlib
+import json
+import os
 
 from .core import STATE, NxError
 from .modeldata import Snapshot, delta
 
 
+def _file():
+    from . import conn
+    pid = getattr(conn._session, "pid", 0) if conn._session is not None else 0
+    return os.path.join(conn.INSTANCES, "checkpoints-%s.json" % pid) if pid else None
+
+
 def _cps():
+    """The bound instance's checkpoints, re-read when another worker wrote them."""
+    f = _file()
+    if f:
+        try:
+            mt = os.path.getmtime(f)
+        except OSError:
+            mt = None
+        seen = STATE.get("cp_file")
+        if seen is None or seen[0] != f or (mt is not None and seen[1] != mt):
+            d = {}
+            if mt is not None:
+                try:
+                    with open(f, encoding="utf-8") as fh:
+                        d = json.load(fh)
+                except (OSError, ValueError):
+                    d = {}
+            if seen is not None and seen[0] != f:
+                STATE["cp_counter"] = 0          # another instance: its own numbering
+            STATE["checkpoints"] = d.get("checkpoints", [])
+            STATE["cp_counter"] = max(STATE.get("cp_counter", 0), int(d.get("counter", 0)))
+            STATE["cp_file"] = (f, mt)
     return STATE.setdefault("checkpoints", [])
+
+
+def _save():
+    f = _file()
+    if not f:
+        return
+    try:
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        tmp = f + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump({"counter": STATE.get("cp_counter", 0), "checkpoints": STATE.get("checkpoints", [])}, fh)
+        os.replace(tmp, f)
+        STATE["cp_file"] = (f, os.path.getmtime(f))
+    except OSError:
+        pass
 
 
 def reset():
     """Model replaced (open/new): old checkpoints no longer apply."""
+    _cps()
     STATE["checkpoints"] = []
+    _save()
 
 
 def analysed():
     """An analysis ran: mark existing checkpoints (AxisVM's undo across an analysis is not reliable)."""
     for c in _cps():
         c["analysed"] = True
+    _save()
 
 
 @contextlib.contextmanager
 def step(s, label, r, quiet=False, report=True):
     m = s.model
     before = Snapshot(m, loads=False)
+    _cps()                                  # the instance's numbering, also when another worker added checkpoints
     n = STATE.get("cp_counter", 0) + 1
     STATE["cp_counter"] = n
     cid = "c%d" % n
@@ -61,10 +113,12 @@ def step(s, label, r, quiet=False, report=True):
     if after.signature() == before.signature():
         # nothing changed: drop the undo point by not recording a checkpoint (AxisVM keeps an empty undo entry)
         _cps().append({"id": cid, "label": label, "before": before.signature(), "after": after.signature(), "empty": True})
+        _save()
         if report and not quiet:
             r.line("no change in geometry, elements, supports or loads (releases, stiffness, beta and links are not tracked)")
         return
     _cps().append({"id": cid, "label": label, "before": before.signature(), "after": after.signature()})
+    _save()
     STATE["snap"] = after
     if report:
         d = delta(before, after)
@@ -109,6 +163,7 @@ def run(a, r):
         ok = now == c["before"]
         r.line("%s: %s %s" % (c["id"], "reverted" if ok else "undo applied, but the model differs from the snapshot", c["label"]))
         cps.remove(c)
+        _save()
     if any(c.get("empty") or c.get("analysed") for c in todo):
         r.line("note: only geometry, elements, supports, loads, cases and catalog entries are compared. Changes the "
                "snapshot cannot see (releases, stiffness, beta, links) or made before an analysis may not be undone: "

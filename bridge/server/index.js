@@ -10,7 +10,7 @@ const os = require("os");
 const { spawn } = require("child_process");
 const readline = require("readline");
 
-const VERSION = "0.2.3";
+const VERSION = "0.2.4";
 const MODE = (process.env.NEXTRA_MODE || "full").toLowerCase();
 // ops (typed function menu for the decision-API assistant) is off the default tool list: every listed tool's schema is
 // paid in tokens by every session. NEXTRA_OPS=1 lists it (the assistant panel, tests, or a user who wants it).

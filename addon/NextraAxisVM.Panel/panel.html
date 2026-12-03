@@ -10,6 +10,8 @@
   :root { --lime: #a6e553; --lime-2: #eef8df; --lime-3: #e3f1cf; --ink: #1c2a22; --bg: #f3f6f2; --card: #fff; --line: #dfe6dc; --mute: #6b7785; --err: #b3261e; }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
+  /* the window is borderless: the header moves it; the thin frame around the page (the window's own) sizes it */
+  header { cursor: default; user-select: none; }
   body { font: 12.5px/1.4 "Segoe UI", system-ui, sans-serif; color: var(--ink); background: var(--bg); }
   button { font: inherit; color: inherit; }
   svg { stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -129,12 +131,15 @@
   .field label { color: var(--mute); font-size: 11.5px; }
   .field .seg button { padding: 1px 10px; }
   .text.md { white-space: normal; }
-  .md p { margin: 0 0 5px; } .md p:last-child { margin-bottom: 0; }
-  .md ul, .md ol { margin: 2px 0 5px; padding-left: 17px; } .md li { margin: 1px 0; } .md li.sub { margin-left: 14px; }
+  .md p { margin: 0 0 8px; line-height: 1.45; } .md p:last-child { margin-bottom: 0; }
+  .md ul, .md ol { margin: 0 0 8px; padding-left: 17px; } .md li { margin: 2px 0; line-height: 1.4; } .md li.sub { margin-left: 14px; }
+  /* the reply layout: a bold label on its own line starts a section, with air above it; the first one is the result */
+  .md p:has(> strong:only-child) { margin: 12px 0 4px; }
+  .md > p:first-child:has(> strong:only-child) { margin: 0 0 6px; font-size: 1.04em; }
   .md h4, .md h5, .md h6 { margin: 6px 0 3px; font-size: 12.5px; }
   .md code { font: 11px Consolas, monospace; background: var(--bg); border-radius: 4px; padding: 0 3px; }
   .md pre { margin: 4px 0; background: var(--bg); border-radius: 7px; padding: 5px 7px; overflow-x: auto; } .md pre code { padding: 0; }
-  .md table { border-collapse: collapse; margin: 4px 0; font-size: 11.5px; } .md th, .md td { border: 1px solid var(--line); padding: 2px 6px; text-align: left; } .md th { background: var(--bg); }
+  .md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 2px 0 8px; font-size: 11.5px; } .md th, .md td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; } .md th { background: var(--bg); }
   .md blockquote { margin: 3px 0; padding-left: 8px; border-left: 2px solid var(--line); color: var(--mute); }
   .md hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
   .md math { font-size: 1.08em; } .md math[display="block"] { margin: 5px 0; }
@@ -389,7 +394,8 @@
     }
     if (opts.undo) {
       const row = el('div', 'chips'), u = el('button', 'chip', 'Undo');
-      u.onclick = () => { u.disabled = true; if (opts.onUndo) opts.onUndo(); tool('undo', { steps: 1 }, 'Undo', false); };
+      if (opts.undo.checkpoint) u.title = 'Undo everything this answer changed (back to before ' + opts.undo.checkpoint + ')';
+      u.onclick = () => { u.disabled = true; if (opts.onUndo) opts.onUndo(); tool('undo', opts.undo.checkpoint ? { checkpoint: opts.undo.checkpoint } : { steps: 1 }, 'Undo', false); };
       row.appendChild(u); c.appendChild(row);
     }
     log.appendChild(c); scroll(); return c;
@@ -431,6 +437,26 @@
       (old.length ? 'Summary of older turns:' + NL + old.join(NL) + NL + NL : '') + full.join(NL + NL);
   }
 
+  // how LLM mode writes its answers (as NextraRhinoGh's panel, 2026-12-03: "a bit of template style: a table, Markdown, LaTeX,
+  // some bold"); the panel shows them as Markdown with TeX maths. Sent with every request, after the person's words.
+  const ANSWER_STYLE = ['REPLY LAYOUT. Write the final reply like this (Markdown, shown in a narrow panel; plain and easy to read, not fancy):',
+    '', '**<the result in one short sentence, at most 12 words>**', '',
+    '**Made** (or **Changed**, or **Results**, or **Answer**)', '| Part | Size | Value |', '|---|---|---|', '| short names | sections, lengths | numbers with units |',
+    '(a table whenever there are members, sections, loads, results or counts: at most 4 short columns, cells of a few words;',
+    'otherwise up to 3 bullet points of at most 12 words each)', '',
+    '**Check**', '- at most 2 short points: assumptions or estimates to confirm (leave the section out when there are none)', '',
+    'No undo line and no checkpoint names: the panel shows its own Undo button under the answer.',
+    'Less text is better: no sentences that repeat the table, no explanations nobody asked for, no filler. A blank line',
+    'between the sections. Maths as $...$ or $$...$$. A simple question gets only the bold line.'].join(String.fromCharCode(10));
+
+  /** the checkpoint numbers the shared undo list shows now (c12 -> 12); changed ones only, not "(no change)" */
+  async function checkpointIds() {
+    try {
+      const r = await send('tool', { tool: 'undo', args: { list: true } });
+      return [...(r.text || '').matchAll(/^c(\d+)\s(?!.*\(no change\)$)/gm)].map((x) => +x[1]);
+    } catch { return []; }
+  }
+
   async function ask(prompt) {
     const cli = cliId();
     if (!cli) { card('LLM mode needs a CLI: Claude Code, Codex or Gemini CLI. Install one and sign in, then reopen the panel.', { err: true }); return; }
@@ -446,7 +472,9 @@
     const tick = setInterval(() => { head.textContent = cliLabel() + (runModel ? ' · ' + runModel : '') + ' · ' + (calls ? calls + ' tool call' + (calls === 1 ? '' : 's') + ' · ' : '') + secs(t0); }, 1000);
     try {
       if (files.length) chat.files = true;
-      const start = await send('cliStart', { cli, prompt, model: settings.cliModel || '', files, chat: chat.id, history: historyText() });
+      // the CLI's changes are checkpoints in the same list (one per AxisVM): the newest before the run marks where it started
+      const ckBefore = Math.max(0, ...(await checkpointIds()));
+      const start = await send('cliStart', { cli, prompt: prompt + String.fromCharCode(10, 10) + ANSWER_STYLE, model: settings.cliModel || '', files, chat: chat.id, history: historyText() });
       if (start.error) { live.remove(); card(start.error, { err: true }); pill('Not applied', 'err'); return; }
       current = start.id;
       for (;;) {
@@ -467,9 +495,13 @@
           const meta = calls + ' tool call' + (calls === 1 ? '' : 's') + ' · ' + secs(t0) + ' · ' + cliLabel() + (runModel ? ' · ' + runModel : '');
           if (!settings.cliModel) loadCliModels();     // the default's real name is known now
           chat.turns.push({ q: prompt, a: p.error ? '(stopped: ' + p.error + ')' : (p.final || '(done)'), files: files.map((f) => f.name) });
-          if (p.error) { card(p.error, { err: true, meta, steps }); pill('Stopped', 'err'); tell('Nexiy: stopped', p.error); }
+          // Undo whenever the run changed the model, also when it stopped half way: it undoes everything the run changed
+          const made = (await checkpointIds()).filter((n) => n > ckBefore);
+          if (made.length) { edited = true; geo = null; loadModelLists(); }
+          const undo = made.length ? { checkpoint: 'c' + Math.min(...made) } : edited;
+          if (p.error) { card(p.error, { err: true, meta, steps, undo }); pill('Stopped', 'err'); tell('Nexiy: stopped', p.error); }
           else {
-            card(p.final || '(done)', { meta, steps, undo: edited, md: true }); pill(edited ? 'Applied' : 'Ready');
+            card(p.final || '(done)', { meta, steps, undo, md: true }); pill(edited ? 'Applied' : 'Ready');
             if (edited) geo = null;
             tell(/\?\s*$/.test(p.final || '') ? 'Nexiy asks' : 'Nexiy: done in ' + secs(t0), p.final);
           }
@@ -550,6 +582,11 @@
   document.querySelectorAll('.modes .seg button').forEach((b) => b.onclick = () => setMode(b.dataset.m, true));
   $('new').onclick = () => { resetChat(); log.innerHTML = ''; intro(); pill('Ready'); };
   $('close').onclick = $('close2').onclick = () => send('close');
+  // move by the header: the system's own loop (smooth, snaps); sizing is the window's own frame
+  document.querySelectorAll('header').forEach((h) => h.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || e.target.closest('button, input, select, a, #pill')) return;
+    e.preventDefault(); send('frameDrag', {});
+  }));
 
   // ---- command line suggestions: shorthand words, then their keys, then the model's own names (cases, sections, materials)
   const WORDS = [

@@ -22,7 +22,7 @@ namespace NextraAxisVM.Assistant
     /// replace the built-in one as a file (AddOns\NextraAxisVM.deps\assistant\assistant.html when it exists):
     ///   the page queues messages; this window drains the queue every 50 ms (window.__nxDrain(), URL-encoded JSON array of
     ///   JSON strings) and answers each one by id (window.__nxReply(id, json)).
-    ///   kinds: tool {tool, args} · cliDetect · cliModels {cli} · cliStart {cli, prompt, model, files, chat, history} · cliReset {chat} · cliPoll {run} · cliCancel {run} · state ·
+    ///   kinds: tool {tool, args} · cliDetect · cliModels {cli} · cliStart {cli, prompt, model, files, chat, history} · cliReset {chat} · frameDrag {edge} · cliPoll {run} · cliCancel {run} · state ·
     ///          close · status · settings · assistantSet {mode, decider, chat, cli, cli_model, transcribe, transcribe_model} ·
     ///          keySet {provider, key} · keyRemove {provider} · ai {provider, method, path, body, beta} ·
     ///          transcribe {audio (base64), mime, provider?, model?}. The voice and key kinds are NextraRhinoGh's, unchanged.
@@ -36,6 +36,8 @@ namespace NextraAxisVM.Assistant
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ReleaseCapture();
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, int msg, IntPtr w, IntPtr l);
         NotifyIcon _tray;
 
         /// Windows shows the balloon as a toast (Action Center). Skipped when AxisVM (this process) is the window in front, or
@@ -92,7 +94,11 @@ namespace NextraAxisVM.Assistant
         {
             _owner = owner;
             Text = "Nexiy · Nextra AI";
-            FormBorderStyle = FormBorderStyle.SizableToolWindow;
+            // borderless, as NextraRhinoGh's panel: the page's header moves it (frameDrag); a thin frame of the form's own
+            // around the page sizes it, each edge on its own or a corner for both (WM_NCHITTEST below: Windows' own sizing)
+            FormBorderStyle = FormBorderStyle.None;
+            Padding = new Padding(Edge);
+            BackColor = Color.FromArgb(0xc9, 0xd3, 0xc5);
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
             MinimumSize = new Size(340, 360);
@@ -258,6 +264,17 @@ namespace NextraAxisVM.Assistant
                     Reply(id, r);
                     break;
                 }
+                case "frameDrag":
+                {
+                    // the system's own move / size loop, started while the mouse button is held on the page's header or an edge:
+                    // edge l, r, t, b or a corner tl, tr, bl, br; none = move
+                    var edge = Str(m, "edge") ?? "";
+                    int hit = edge == "l" ? 10 : edge == "r" ? 11 : edge == "t" ? 12 : edge == "tl" ? 13 : edge == "tr" ? 14
+                            : edge == "b" ? 15 : edge == "bl" ? 16 : edge == "br" ? 17 : 2;
+                    Reply(id, new Dictionary<string, object>());
+                    BeginInvoke((Action)(() => { ReleaseCapture(); SendMessage(Handle, 0xA1, (IntPtr)hit, IntPtr.Zero); }));
+                    break;
+                }
                 case "cliReset":
                     CliRunner.ResetChat(Str(m, "chat"));
                     Reply(id, new Dictionary<string, object>());
@@ -417,6 +434,21 @@ namespace NextraAxisVM.Assistant
                 }));
             }
             catch { }
+        }
+
+        const int Edge = 5;
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            if (m.Msg != 0x84 || (int)m.Result != 1) return;           // WM_NCHITTEST on the frame (HTCLIENT): which edge
+            var p = PointToClient(new Point(unchecked((short)(long)m.LParam), unchecked((short)((long)m.LParam >> 16))));
+            int c = Edge * 3;                                           // corners a little larger than the edges
+            bool l = p.X < Edge, r = p.X >= ClientSize.Width - Edge, t = p.Y < Edge, b = p.Y >= ClientSize.Height - Edge;
+            bool lc = p.X < c, rc = p.X >= ClientSize.Width - c, tc = p.Y < c, bc = p.Y >= ClientSize.Height - c;
+            int hit = (t || l) && tc && lc ? 13 : (t || r) && tc && rc ? 14 : (b || l) && bc && lc ? 16 : (b || r) && bc && rc ? 17
+                    : l ? 10 : r ? 11 : t ? 12 : b ? 15 : 1;
+            m.Result = (IntPtr)hit;
         }
 
         protected override void Dispose(bool disposing)

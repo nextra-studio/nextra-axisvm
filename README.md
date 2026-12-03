@@ -221,6 +221,8 @@ The Nexiy panel's **Command** mode runs the same functions without an AI model. 
 
 **LLM** mode hands each request to your own CLI (Claude Code, Codex or Gemini CLI) as a new run, with the chat so far: recent turns word for word (about 24,000 characters), older ones as one summary line each, and the pictures and files attached earlier (kept in the chat's folder, so a later turn can open them again). **+** (new chat) forgets it all.
 
+Answers come in a short layout (a bold result line, a small table, **Check**), and an **Undo** button under an answer undoes everything that run changed. Checkpoints are kept per AxisVM (`%APPDATA%\NextraAxisVM\instances\checkpoints-<pid>.json`), so the panel can undo what a CLI run changed, and an AI app can undo the panel's changes. The panel is borderless: drag its header to move it, any edge or corner to size it.
+
 ### Rhino → AxisVM
 
 `skill/nextra-axisvm/rhino/rhino_export.py` runs inside Rhino 8 (with [NextraRhinoGh](https://github.com/nextra-studio/nextra-rhinogh) or Rhino's ScriptEditor). It writes the AxisBridge JSON. `edit {import:'…json'}` builds the model with the same AxisModelBuilder as the *N. Rhino Import* add-on, now running headless inside the NextraAxisVM add-on (node merging, intersections, catalog lookups, supports, releases and loads from `Ax_*` user texts, one undo step).

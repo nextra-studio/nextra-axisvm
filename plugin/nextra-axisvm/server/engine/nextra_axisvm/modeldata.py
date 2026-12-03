@@ -1,5 +1,6 @@
 """One bulk read of the model geometry and attributes (a few COM calls, independent of model size), shared by query,
 view and the edit/run deltas. Ids are AxisVM's own 1-based numbers; handles: n<i> node, l<i> line, d<i> domain."""
+import zlib
 import math
 
 
@@ -145,10 +146,11 @@ class Snapshot:
 
     def signature(self):
         """Cheap content fingerprint for undo safety and deltas."""
-        h = hash((tuple(self.nodes[1:]), tuple((L["n1"], L["n2"], L["type"], L["mat"], L["sec"]) for L in self.lines[1:]),
+        # crc32 of the repr, not hash(): str hashes differ per process, and the checkpoints are shared between workers
+        h = zlib.crc32(repr((tuple(self.nodes[1:]), tuple((L["n1"], L["n2"], L["type"], L["mat"], L["sec"]) for L in self.lines[1:]),
                   tuple((tuple(D["lines"]), D["type"], round(D["t"], 6), D["mat"]) for D in self.domains[1:]), self.nloads,
                   tuple(self.cases[1:]), tuple(self.combos[1:]), tuple(sorted((n, len(v)) for n, v in self.nsup.items())),
-                  tuple(sorted((n, len(v)) for n, v in self.lsup.items())), tuple(self.mats[1:]), tuple(self.secs[1:])))
+                  tuple(sorted((n, len(v)) for n, v in self.lsup.items())), tuple(self.mats[1:]), tuple(self.secs[1:]))).encode("utf-8"))
         return "%d/%d/%d/%d:%x" % (len(self.nodes) - 1, len(self.lines) - 1, len(self.domains) - 1, self.nloads, h & 0xFFFFFFFF)
 
     def counts(self):
