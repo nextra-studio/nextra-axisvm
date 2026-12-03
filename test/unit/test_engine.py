@@ -253,3 +253,16 @@ class TaskContext(unittest.TestCase):
     def test_needs_words(self):
         with self.assertRaises(NxError):
             memory.context("the a of", 1000)
+
+
+class DefineArity(unittest.TestCase):
+    """phase G5: Define* argument counts from the type library (AxisVM 27: DefineAsTimberBeam takes 7, not the 5 a hint said)"""
+
+    def test_wrong_count_warns_right_count_quiet(self):
+        from nextra_axisvm.runtool import lint
+        ar = {"DefineAsTimberBeam": {7: "IAxisVMLine.DefineAsTimberBeam(long MaterialIndex, …) -> long"}}
+        w, b = lint("line.DefineAsTimberBeam(m, 1, 0.6, s, s)", ar)
+        self.assertIsNone(b)
+        self.assertTrue(any("5 arguments" in x and "wants 7" in x for x in w), w)
+        self.assertEqual(lint("line.DefineAsTimberBeam(m, 1, 0.6, s, s, e, e)", ar), ([], None))
+        self.assertEqual(lint("line.DefineAsTimberBeam(*a)", ar), ([], None))     # unpacked: not counted

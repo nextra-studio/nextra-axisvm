@@ -56,7 +56,7 @@ def run(a, r):
     else:
         raise NxError("run needs code, patch, lib or file")
     STATE["last_code"] = code
-    warns, block = lint(code)
+    warns, block = lint(code, define_arity())
     if block:
         raise NxError("run refused before it started: " + block[0], block[1])
     for w in warns:
@@ -97,8 +97,32 @@ _ANALYSIS = {"LinearAnalysis", "NonLinearAnalysis"}
 _CALC = {"Vibration", "Buckling"}
 
 
-def lint(code):
-    """(warnings, block) for run code; block = (reason, hint) or None. Code that does not parse is left to exec."""
+def define_arity():
+    """{'DefineAsTimberBeam': {7: 'IAxisVMLine.DefineAsTimberBeam(…)'}, …}: how many arguments each Define* method of the bound
+    AxisVM's type library takes from Python (out-parameters come back as return values, so they are not passed). {} when the
+    type library cannot be read."""
+    try:
+        from . import apidocs
+        idx = apidocs.index()
+    except Exception:
+        return {}
+    out = {}
+    for iname, members in idx.get("interfaces", {}).items():
+        for m, sigs in members.items():
+            if not m.startswith("Define"):
+                continue
+            for sig in sigs:
+                mm = re.match(r"\w+\((.*)\) ->", sig)
+                if not mm:
+                    continue
+                ps = [x for x in mm.group(1).split(", ") if x and not x.startswith("out ")]
+                out.setdefault(m, {}).setdefault(len(ps), "%s.%s" % (iname, sig))
+    return out
+
+
+def lint(code, arity=None):
+    """(warnings, block) for run code; block = (reason, hint) or None. Code that does not parse is left to exec.
+    arity: define_arity(), to check the argument count of Define* calls (verified against the type library itself)."""
     import ast
     try:
         tree = ast.parse(code)
@@ -120,6 +144,10 @@ def lint(code):
                             "query {scope:'instances'}, for a new model edit {new:true}")
                 if nm == "New" and isinstance(ch.func, ast.Attribute) and name(ch.func.value) == "Models":
                     return ("Models.New() inside run", "use edit {new:true}: it starts the new model with fresh checkpoints")
+                if arity and nm in arity and not ch.keywords and not any(isinstance(x, ast.Starred) for x in ch.args) \
+                        and len(ch.args) not in arity[nm]:
+                    n, sig = next(iter(arity[nm].items()))
+                    warns.append("%s(…) with %d argument%s; the type library wants %d: %s" % (nm, len(ch.args), "" if len(ch.args) == 1 else "s", n, trunc(sig, 220)))
                 if nm in _ANALYSIS or (nm in _CALC and isinstance(ch.func, ast.Attribute) and name(ch.func.value) == "Calculation"):
                     n_an += 1
                     in_loop += 1 if lp else 0
