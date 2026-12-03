@@ -108,7 +108,7 @@ See [REPORT_FINAL_2026-12-03.md](REPORT_FINAL_2026-12-03.md): what changed, the 
 - [x] LLM mode shows the run live while it works: the CLI's thinking (Codex's reasoning summaries; Claude Code only says that it
       thinks, it keeps the text), each tool call and what the tool answered, and the reply as it is written. The answer card
       then replaces it, with the same steps under ▸. Checked in the harness with Codex and Claude Code.
-- [ ] ui change as api (tool and also automatic when doing api analysis tool then move the tab or so on so that user can see whats happening now.)
+- [x] ui change as api (tool and also automatic when doing api analysis tool then move the tab or so on so that user can see whats happening now.)
 - [x] in instruction say (also allows user preference) by default if user said add 1kpa or so on then frame only exist then try to always use load panel(need to be planar tho.) insted of llm calculated point loard or so on, but if thats difficult then just use calcluated point load line load allows.
 - [x] user can seupt but add notification function windows and mac as well so that once finish user knows or if ask back then user knows well. user should be albe to turn on off in setting as well plz.
 - [ ] make one jurnal of tip of use like add preference md in that ath of folder or ask use vision or these things and remember this or so so that stored there or so on. clearly.
@@ -118,3 +118,7 @@ See [REPORT_FINAL_2026-12-03.md](REPORT_FINAL_2026-12-03.md): what changed, the 
       an LLM run ends, when Quick asks back, and when a command takes longer than 4 s, only while another window is in front;
       a click brings AxisVM and the panel forward. AxisVM is Windows only; the Mac half belongs to NextraRhinoGh (noted in
       RhinoGh/dev/plan/2026-12-03_from-axisvm.md).
+      Done 2026-12-03 (engine/nextra_axisvm/follow.py): AxisVM's window follows the tools. An edit opens the tab of what it
+      changed (Loads > Mesh > Elements > Geometry), a linear analysis opens Static with eZ on the deformed shape of the newest
+      load's case, vibration / buckling open their tabs, nonlinear opens Static, a results query shows its case or combination.
+      Preference `follow: off` turns it off. Checked live on AxisVM 27 (MainFormTab and GetStaticDisplayParameters read back).

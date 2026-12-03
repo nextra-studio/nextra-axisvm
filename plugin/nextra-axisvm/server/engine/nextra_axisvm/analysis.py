@@ -225,6 +225,8 @@ def nonlinear(s, r):
     except Exception:
         pass
     r.line("results: query {scope:'results', case:'%s', analysis:'nonlinear'} (the last load level)" % case)
+    from . import follow
+    follow.tab(s, "Static")
 
 
 def analyze(s, kind, mesh_size, r):
@@ -253,7 +255,10 @@ def analyze(s, kind, mesh_size, r):
     elif kind.startswith("non"):
         return nonlinear(s, r)
     elif kind.startswith(("vib", "buck")):
-        return eigen(s, "vibration" if kind.startswith("vib") else "buckling", r)
+        out = eigen(s, "vibration" if kind.startswith("vib") else "buckling", r)
+        from . import follow
+        follow.tab(s, "Vibration" if kind.startswith("vib") else "Buckling")
+        return out
     else:
         raise NxError("analyze: linear | nonlinear | vibration | buckling")
     code = k.code(rc)
@@ -264,3 +269,10 @@ def analyze(s, kind, mesh_size, r):
                                                       "; AxisVM shows: " + "; ".join(t for t, _ in dlg) if dlg else ""),
                       "check supports (mechanism?), meshes, and AxisVM's messages; query {scope:'status'}")
     r.line("linear analysis done. Results: query {scope:'results', case:'…'|combo:'…'} · picture: view {target:'axisvm'}")
+    from . import follow
+    try:   # the case of the newest load: what the person just put on (a default case is often empty)
+        n = m.Loads.Count
+        shown = m.Loads.LoadCaseId[n] if n else (1 if m.LoadCases.Count else 0)
+    except Exception:
+        shown = 0
+    follow.show_case(s, shown)

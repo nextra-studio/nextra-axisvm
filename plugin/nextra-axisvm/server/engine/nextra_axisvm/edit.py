@@ -64,6 +64,9 @@ def run(a, r):
                 do_import(s, a.str("import"), a.get("import_options") or {}, r)
             if a.has("ops"):
                 apply_ops(s, a.str("ops"), r, atomic=a.bool("atomic"), dry=a.bool("dry_run"))
+                if not a.bool("dry_run"):
+                    from . import follow
+                    follow.after_ops(s, a.str("ops"))
             if a.has("mesh"):
                 mesh(s, a.get("mesh"), r)
         did = True

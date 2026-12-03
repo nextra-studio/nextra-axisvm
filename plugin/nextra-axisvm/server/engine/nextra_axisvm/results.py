@@ -50,6 +50,9 @@ def results_query(a, r):
     if filt and N == [] and (L or D):
         N = sorted({snap.lines[i]["n1"] for i in L} | {snap.lines[i]["n2"] for i in L} | {n for i in D for n in snap.domains[i]["poly"]})
     R = m.Results
+    if at == A.atLinearStatic:
+        from . import follow
+        follow.show_case(s_, cid, combo=by == "LoadCombinationId")
     r.line("%s results, %s (m, kN, kNm; displacements mm)" % ("linear" if at == A.atLinearStatic else "nonlinear (load level %d of %d, the full load)" % (lvl, lvl), label))
     ok = False
     if kind in ("summary", "displacements", "disp"):
