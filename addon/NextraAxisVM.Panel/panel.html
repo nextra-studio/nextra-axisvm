@@ -159,7 +159,7 @@
   <div class="who"><b>Nexiy</b><span>Nextra assistant</span></div>
   <div id="pill"><i></i><span id="pillText">Ready</span></div>
   <div class="icons">
-    <button class="icon" id="new" title="New chat (clears this list; the model is not changed)" aria-label="New chat"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button class="icon" id="new" title="New chat (clears this list and what LLM mode remembers of it; the model is not changed)" aria-label="New chat"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
     <button class="icon" id="gear" title="Settings: connection, keys, voice, command line" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
     <button class="icon" id="close" title="Close the panel (Nexiy stays on AxisVM's window)" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
@@ -408,6 +408,29 @@
     } finally { busy(-1); if (running === 0 && $('pillText').textContent === 'Working…') pill('Ready'); }
   }
 
+  // ---- chat history for LLM mode: each run is a new CLI process, so the panel sends the earlier turns along. Recent turns go
+  // verbatim (up to HIST_BUDGET characters), older ones as one summary line each; files attached earlier stay in the chat's
+  // folder (CliRunner), so a later turn can open them again. "+" (new chat) or a mode change starts a fresh chat.
+  const HIST_BUDGET = 24000, HIST_ANSWER = 6000, HIST_OLD = 40, NL = String.fromCharCode(10);
+  let chat = { id: newChatId(), turns: [] };
+  function newChatId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+  function resetChat() { if (chat.turns.length || chat.files) send('cliReset', { chat: chat.id }); chat = { id: newChatId(), turns: [] }; }
+  function historyText() {
+    const cut = (x, n) => (x = (x || '').trim()).length > n ? x.slice(0, n) + '…' : x;
+    const full = [], old = [];
+    let used = 0;
+    for (let i = chat.turns.length - 1; i >= 0; i--) {
+      const tn = chat.turns[i];
+      const f = tn.files.length ? ' [attached: ' + tn.files.join(', ') + ']' : '';
+      const v = 'Person: ' + tn.q + f + NL + 'Nexiy: ' + cut(tn.a, HIST_ANSWER);
+      if (!old.length && used + v.length <= HIST_BUDGET) { full.unshift(v); used += v.length; }
+      else if (old.length < HIST_OLD) old.unshift('- ' + cut(tn.q, 200).replace(/\s+/g, ' ') + f + ' → ' + cut(tn.a, 200).replace(/\s+/g, ' '));
+    }
+    const skipped = chat.turns.length - full.length - old.length;
+    return (skipped > 0 ? '(' + skipped + ' earlier turn' + (skipped === 1 ? '' : 's') + ' left out)' + NL : '') +
+      (old.length ? 'Summary of older turns:' + NL + old.join(NL) + NL + NL : '') + full.join(NL + NL);
+  }
+
   async function ask(prompt) {
     const cli = cliId();
     if (!cli) { card('LLM mode needs a CLI: Claude Code, Codex or Gemini CLI. Install one and sign in, then reopen the panel.', { err: true }); return; }
@@ -422,7 +445,8 @@
     const put = (cls, text) => { const atEnd = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 30; const d = el('div', cls, text); feed.appendChild(d); if (atEnd) feed.scrollTop = feed.scrollHeight; scroll(); return d; };
     const tick = setInterval(() => { head.textContent = cliLabel() + (runModel ? ' · ' + runModel : '') + ' · ' + (calls ? calls + ' tool call' + (calls === 1 ? '' : 's') + ' · ' : '') + secs(t0); }, 1000);
     try {
-      const start = await send('cliStart', { cli, prompt, model: settings.cliModel || '', files });
+      if (files.length) chat.files = true;
+      const start = await send('cliStart', { cli, prompt, model: settings.cliModel || '', files, chat: chat.id, history: historyText() });
       if (start.error) { live.remove(); card(start.error, { err: true }); pill('Not applied', 'err'); return; }
       current = start.id;
       for (;;) {
@@ -442,6 +466,7 @@
           if (p.model) runModel = p.model;
           const meta = calls + ' tool call' + (calls === 1 ? '' : 's') + ' · ' + secs(t0) + ' · ' + cliLabel() + (runModel ? ' · ' + runModel : '');
           if (!settings.cliModel) loadCliModels();     // the default's real name is known now
+          chat.turns.push({ q: prompt, a: p.error ? '(stopped: ' + p.error + ')' : (p.final || '(done)'), files: files.map((f) => f.name) });
           if (p.error) { card(p.error, { err: true, meta, steps }); pill('Stopped', 'err'); tell('Nexiy: stopped', p.error); }
           else {
             card(p.final || '(done)', { meta, steps, undo: edited, md: true }); pill(edited ? 'Applied' : 'Ready');
@@ -519,10 +544,11 @@
     go.disabled = m === 'quick' && !(quick && hasKey(decider()));
     if (wiz) wizEnd();
     hideSug();
+    resetChat();
     log.innerHTML = ''; intro();
   }
   document.querySelectorAll('.modes .seg button').forEach((b) => b.onclick = () => setMode(b.dataset.m, true));
-  $('new').onclick = () => { log.innerHTML = ''; intro(); pill('Ready'); };
+  $('new').onclick = () => { resetChat(); log.innerHTML = ''; intro(); pill('Ready'); };
   $('close').onclick = $('close2').onclick = () => send('close');
 
   // ---- command line suggestions: shorthand words, then their keys, then the model's own names (cases, sections, materials)
@@ -1203,7 +1229,7 @@
   };
 
   // ---- start
-  window.nexiy = { send, tool, ask, loadSettings, setMode, card };          // the page's actions, for a host or a test harness
+  window.nexiy = { send, tool, ask, loadSettings, setMode, card, atts, chat: () => chat, historyText };          // the page's actions, for a host or a test harness
   send('state').then((s) => document.querySelectorAll('.avatar').forEach((a) => { if (s.avatar) a.src = s.avatar; else a.style.display = 'none'; }));
   Promise.all([send('settings'), send('cliDetect'), send('tool', { tool: 'memory', args: { action: 'list' } })]).then(([s, c, m]) => {
     settings = s; clis = c.clis || [];

@@ -217,6 +217,10 @@ The full AxisVM COM API (204 interfaces, ~5,000 methods) is **not** turned into 
 
 The Nexiy panel's **Command** mode runs the same functions without an AI model. Type a name, and the line asks for each input: points typed one at a time or clicked in a small model view, elements picked there or selected in AxisVM, and options with defaults. Every function and its inputs: [skill/nextra-axisvm/commands.md](skill/nextra-axisvm/commands.md).
 
+### Inside AxisVM: LLM mode remembers the chat
+
+**LLM** mode hands each request to your own CLI (Claude Code, Codex or Gemini CLI) as a new run, with the chat so far: recent turns word for word (about 24,000 characters), older ones as one summary line each, and the pictures and files attached earlier (kept in the chat's folder, so a later turn can open them again). **+** (new chat) forgets it all.
+
 ### Rhino → AxisVM
 
 `skill/nextra-axisvm/rhino/rhino_export.py` runs inside Rhino 8 (with [NextraRhinoGh](https://github.com/nextra-studio/nextra-rhinogh) or Rhino's ScriptEditor). It writes the AxisBridge JSON. `edit {import:'…json'}` builds the model with the same AxisModelBuilder as the *N. Rhino Import* add-on, now running headless inside the NextraAxisVM add-on (node merging, intersections, catalog lookups, supports, releases and loads from `Ax_*` user texts, one undo step).

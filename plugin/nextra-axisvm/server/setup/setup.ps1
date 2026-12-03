@@ -127,7 +127,7 @@ if (-not $AxisVMDir -and $targets.Count -gt 1) {
         $pick = Read-Host "  Install into which? Enter = all, or numbers / versions such as 1 or 27 or 1,2"
     }
     if ($pick -and $pick.Trim() -notmatch '^(?i)(all|a)$') {
-        $want = $pick.Split(',', ' ', ';') | Where-Object { $_.Trim() } | ForEach-Object { $_.Trim() }
+        $want = ($pick -split '[,; ]+') | Where-Object { $_.Trim() } | ForEach-Object { $_.Trim() }
         $chosen = @()
         for ($i = 0; $i -lt $targets.Count; $i++) {
             $name = VersionName $targets[$i]

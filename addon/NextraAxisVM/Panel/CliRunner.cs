@@ -137,9 +137,33 @@ namespace NextraAxisVM.Assistant
 
         static bool IsPicture(string f) { return Regex.IsMatch(f, @"\.(png|jpe?g|webp|gif)$", RegexOptions.IgnoreCase); }
 
+        static string ChatDir(string chat) { return Path.Combine(Path.GetTempPath(), "nexiy-axisvm-chat-" + chat); }
+
+        /// <summary>A new chat in the panel: the old chat's folder and its attached files go.</summary>
+        public static void ResetChat(string chat)
+        {
+            chat = Regex.Replace(chat ?? "", @"[^A-Za-z0-9]", "");
+            if (chat.Length == 0) return;
+            try { var d = ChatDir(chat); if (Directory.Exists(d)) Directory.Delete(d, true); } catch { }
+        }
+
+        /// chat folders untouched for two days (a panel closed without "+")
+        static void CleanChats()
+        {
+            try
+            {
+                foreach (var d in Directory.GetDirectories(Path.GetTempPath(), "nexiy-axisvm-chat-*"))
+                    if (Directory.GetLastWriteTimeUtc(d) < DateTime.UtcNow.AddDays(-2)) try { Directory.Delete(d, true); } catch { }
+            }
+            catch { }
+        }
+
         /// `files`: what the person attached in the panel (pictures and other files, e.g. a DXF or IFC to import); written into
-        /// the run folder, and the CLI is told their full paths
-        public static string Start(string cli, string prompt, string model, IEnumerable<object> files = null)
+        /// the run folder, and the CLI is told their full paths.
+        /// `chat`: the panel's chat id. Its folder (%TEMP%\nexiy-axisvm-chat-id) is the working folder of every run of that chat
+        /// and keeps the files attached earlier, so a later turn can still open them; ResetChat deletes it ("+" new chat).
+        /// `history`: the earlier turns as the panel wrote them (recent ones verbatim, older ones summarised), put before the prompt.
+        public static string Start(string cli, string prompt, string model, IEnumerable<object> files = null, string chat = null, string history = null)
         {
             string path;
             if (!Detect().TryGetValue(cli ?? "", out path)) throw new InvalidOperationException(Label(cli) + " is not installed (or not on the PATH)");
@@ -151,13 +175,25 @@ namespace NextraAxisVM.Assistant
             var bargs = new List<string> { bridge.Replace('\\', '/') };
             var launch = Launcher(path);
             var args = new List<string>(launch.Item2);
-            var tmp = Path.Combine(Path.GetTempPath(), "nexiy-axisvm-cli-" + Guid.NewGuid().ToString("N").Substring(0, 8));
-            Directory.CreateDirectory(tmp);
-            var att = WriteFiles(tmp, files);
+            chat = Regex.Replace(chat ?? "", @"[^A-Za-z0-9]", "");
+            if (chat.Length > 24) chat = chat.Substring(0, 24);
+            var keep = chat.Length > 0;
+            if (keep) CleanChats();
+            var tmp = keep ? ChatDir(chat) : Path.Combine(Path.GetTempPath(), "nexiy-axisvm-cli-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            var attDir = Path.Combine(tmp, "attached");
+            Directory.CreateDirectory(attDir);
+            var earlier = Directory.GetFiles(attDir).OrderBy(File.GetCreationTimeUtc).ToList();
+            var att = WriteFiles(attDir, files);
             var pics = att.Where(IsPicture).ToList();
+            var all = earlier.Concat(att).ToList();
             if (att.Count > 0)
                 prompt = "The person attached " + att.Count + " file(s); look at them first:\n" + string.Join("\n", att.Select(f => "- " + f)) +
                          (att.Count > pics.Count ? "\n(A DXF, IFC or AXS file can be imported into AxisVM with the edit tool, by its full path.)" : "") + "\n\n" + prompt;
+            if (earlier.Count > 0)
+                prompt = "Files the person attached earlier in this chat (still there; open one again when the question is about it):\n" +
+                         string.Join("\n", earlier.Select(f => "- " + f)) + "\n\n" + prompt;
+            if (!string.IsNullOrWhiteSpace(history))
+                prompt = "Earlier in this chat (oldest first; the Nexiy lines are your own answers):\n" + history.Trim() + "\n\n---\nThe person now says:\n" + prompt;
             var psi = new ProcessStartInfo(launch.Item1)
             {
                 UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
@@ -170,7 +206,7 @@ namespace NextraAxisVM.Assistant
                 var cfgPath = Path.Combine(tmp, "mcp.json");
                 File.WriteAllText(cfgPath, Json.Serialize(cfg));
                 args.AddRange(new[] { "-p", "--output-format", "stream-json", "--verbose", "--mcp-config", cfgPath, "--strict-mcp-config", "--allowedTools", "mcp__" + name });
-                if (att.Count > 0) args.Add("Read");     // to read the attachments (read-only, in the run folder)
+                if (all.Count > 0) args.Add("Read");     // to read the attachments, this turn's and earlier ones (read-only)
                 if (!string.IsNullOrWhiteSpace(model)) { args.Add("--model"); args.Add(model); }
             }
             else if (cli == "codex")
@@ -195,7 +231,7 @@ namespace NextraAxisVM.Assistant
                 args.AddRange(new[] { "-o", "stream-json" });
                 if (!string.IsNullOrWhiteSpace(model)) { args.Add("-m"); args.Add(model); }
                 args.Add("--allowed-mcp-server-names"); args.Add(name);
-                if (att.Count > 0) prompt = string.Concat(att.Select(f => "@" + Path.GetFileName(f) + " ")) + "\n" + prompt;
+                if (att.Count > 0) prompt = string.Concat(att.Select(f => "@attached/" + Path.GetFileName(f) + " ")) + "\n" + prompt;
             }
             else throw new InvalidOperationException("unknown CLI " + cli);
             psi.Arguments = string.Join(" ", args.Select(Quote));
@@ -224,7 +260,7 @@ namespace NextraAxisVM.Assistant
                         run.Error = KeyLine(Regex.Replace(err.ToString(), @"(sk-|AIza)[\w\-]{6,}", "$1…")) ?? (Label(cli) + " stopped (exit " + p.ExitCode + ")");
                 }
                 catch (Exception e) { run.Error = e.Message; }
-                finally { run.Done = true; try { Directory.Delete(tmp, true); } catch { } }
+                finally { run.Done = true; if (!keep) try { Directory.Delete(tmp, true); } catch { } }
             });
             return id;
         }

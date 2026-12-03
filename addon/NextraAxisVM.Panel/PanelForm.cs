@@ -22,7 +22,7 @@ namespace NextraAxisVM.Assistant
     /// replace the built-in one as a file (AddOns\NextraAxisVM.deps\assistant\assistant.html when it exists):
     ///   the page queues messages; this window drains the queue every 50 ms (window.__nxDrain(), URL-encoded JSON array of
     ///   JSON strings) and answers each one by id (window.__nxReply(id, json)).
-    ///   kinds: tool {tool, args} · cliDetect · cliModels {cli} · cliStart {cli, prompt, model} · cliPoll {run} · cliCancel {run} · state ·
+    ///   kinds: tool {tool, args} · cliDetect · cliModels {cli} · cliStart {cli, prompt, model, files, chat, history} · cliReset {chat} · cliPoll {run} · cliCancel {run} · state ·
     ///          close · status · settings · assistantSet {mode, decider, chat, cli, cli_model, transcribe, transcribe_model} ·
     ///          keySet {provider, key} · keyRemove {provider} · ai {provider, method, path, body, beta} ·
     ///          transcribe {audio (base64), mime, provider?, model?}. The voice and key kinds are NextraRhinoGh's, unchanged.
@@ -247,7 +247,7 @@ namespace NextraAxisVM.Assistant
                         PanelHost.CliBusy = true;
                         object files;
                         m.TryGetValue("files", out files);
-                        Reply(id, new Dictionary<string, object> { { "id", CliRunner.Start(Str(m, "cli"), Str(m, "prompt"), Str(m, "model"), (files as System.Collections.IEnumerable)?.Cast<object>()) } });
+                        Reply(id, new Dictionary<string, object> { { "id", CliRunner.Start(Str(m, "cli"), Str(m, "prompt"), Str(m, "model"), (files as System.Collections.IEnumerable)?.Cast<object>(), Str(m, "chat"), Str(m, "history")) } });
                     }
                     catch (Exception e) { PanelHost.CliBusy = false; Reply(id, new Dictionary<string, object> { { "error", e.Message } }); }
                     break;
@@ -258,6 +258,10 @@ namespace NextraAxisVM.Assistant
                     Reply(id, r);
                     break;
                 }
+                case "cliReset":
+                    CliRunner.ResetChat(Str(m, "chat"));
+                    Reply(id, new Dictionary<string, object>());
+                    break;
                 case "cliCancel":
                     CliRunner.Cancel(Str(m, "run"));
                     PanelHost.CliBusy = false;

@@ -130,6 +130,12 @@ See [REPORT_FINAL_2026-12-03.md](REPORT_FINAL_2026-12-03.md): what changed, the 
       and keeps it per CLI (%APPDATA%\NextraAxisVM\cli-models.txt). The dropdown shows "the CLI's default · <its configured
       model>" and the last reported model as "used last". Checked with real runs: Codex gpt-6.1-terra, Claude Code
       claude-opus-5-5 (its settings only say "opus"). Gemini CLI not run here.
+- [x] Chat history in LLM mode (user, 2026-12-03, as chosen for NextraRhinoGh: remember pictures, keep more turns): each run
+      gets the chat so far, recent turns verbatim within 24,000 characters (an answer cut at 6,000), older ones one summary
+      line each (last 40). Attached files stay in the chat's folder (%TEMP%\nexiy-axisvm-chat-<id>, the run's working
+      folder) and later turns get their paths; "+" or a mode change deletes it, folders older than 2 days are cleaned.
+      Checked in the harness with Codex (test/harness/history.js): turn 2 named the code word and the colour of the turn-1
+      picture without it being attached again. Docs: website Nexiy panel page "Chat history", README.
 - [x] LLM mode shows the run live while it works: the CLI's thinking (Codex's reasoning summaries; Claude Code only says that it
       thinks, it keeps the text), each tool call and what the tool answered, and the reply as it is written. The answer card
       then replaces it, with the same steps under ▸. Checked in the harness with Codex and Claude Code.
