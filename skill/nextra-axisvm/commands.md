@@ -215,8 +215,10 @@ undo step in AxisVM.
 - **results**: answer: maximum displacement, reactions and member forces of a case or combination (changes nothing; not in a batch).
   - `of` * case or combination name, or envelope:uls / envelope:sls (max/min with the governing combination), or design (steel/timber utilisation)
 
-## Batches (ops tool)
+## For AI apps: the ops tool
 
+The same functions are the `ops` tool of the MCP server. It is listed only when `NEXTRA_OPS=1` is set, because every tool
+costs tokens in every session. AI apps normally use the shorthand through `edit`.
 `ops {action:'run', calls:[{fn, args, targets}, …]}` runs several functions as ONE undo step. A target `$2` means what
 call 2 made, for example beams and then loads on them. A failing call is reported and the others are kept, unless
 `atomic: true` is given. `delete`, `intersect`, `analyze` and `results` run on their own, not in a batch.

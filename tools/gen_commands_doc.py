@@ -68,8 +68,10 @@ undo step in AxisVM.
 """
 
 FOOT = """
-## Batches (ops tool)
+## For AI apps: the ops tool
 
+The same functions are the `ops` tool of the MCP server. It is listed only when `NEXTRA_OPS=1` is set, because every tool
+costs tokens in every session. AI apps normally use the shorthand through `edit`.
 `ops {action:'run', calls:[{fn, args, targets}, …]}` runs several functions as ONE undo step. A target `$2` means what
 call 2 made, for example beams and then loads on them. A failing call is reported and the others are kept, unless
 `atomic: true` is given. `delete`, `intersect`, `analyze` and `results` run on their own, not in a batch.
