@@ -10,7 +10,7 @@
 
   In that time it also added loads and combinations, ran the analysis and read the results. The native agent built the geometry with self-weight only.
 - **One call can carry many edits.** A batch is one AxisVM undo step. The AI can then check steel and timber utilisation (EN 1993 / EN 1995) and read surface envelopes. It can also draw arcs, copy, mirror and move, put load panels on beams and tie nodes with rigid bodies.
-- **Nexiy now lives inside AxisVM.** The toolbar button opens a panel next to the model: shorthand without AI, or your own Claude Code, Codex or Gemini CLI working the open model (verified inside AxisVM 27: typed shorthand; the CLI mode not yet tested inside AxisVM). Nexiy stands on AxisVM's window and moves while work runs.
+- **Nexiy now lives inside AxisVM.** The toolbar button opens a panel next to the model, laid out as in NextraRhinoGh. Command mode takes shorthand without AI, with suggestions as you type; LLM mode hands the request to your own Claude Code, Codex or Gemini CLI. Both are verified inside AxisVM 27. Quick, the decision-API mode, comes with the AxisVM decision chain. Nexiy stands on AxisVM's window and roams near its corner while work runs.
 - **Every feature is checked against a hand calculation.** The regression suite has 67 steps and passes 67/67 on AxisVM 27.
 
 ![Nexiy's panel inside AxisVM 27: two shorthand edits typed into the panel, each one undo step](report-img/panel-axisvm27.png)
@@ -90,10 +90,12 @@ The two tools sit side by side. Both can be attached to the same model.
 - **Setup:** `Setup.bat` finds `C:\AXISVM 27` on its own and installs the add-on there.
 
 ### Nexiy inside AxisVM
-- **Panel:** the toolbar button opens Nexiy's panel next to the model. It has two modes:
-  - **Shorthand:** no AI, one undo step per run, and buttons for Model, Undo, Analyze, ULS envelope and Design.
-  - **AI:** your own Claude Code, Codex or Gemini CLI works the open model with your own subscription.
-- **Figure:** Nexiy stands on AxisVM's window and moves while work runs. A click opens the panel.
+- **Panel:** the toolbar button opens Nexiy's panel next to the model, in NextraRhinoGh's layout: a chat view and a separate settings view with a "‹ Chat" button. Three modes:
+  - **Command:** shorthand without AI, one undo step per send. Suggestions appear as you type: the shorthand words, their options, and the open model's own load cases, sections and materials. Tab takes one.
+  - **Quick:** the decision API, as in NextraRhinoGh: a request in your words, one function, one undo step, no chat model. It needs the AxisVM decision chain, which is not in this build yet.
+  - **LLM:** your own Claude Code, Codex or Gemini CLI works the open model with your own subscription. Tested inside AxisVM 27: a read-only question went through Claude Code, which called the query tool and answered correctly in 9 s.
+- **Settings:** API keys per provider, encrypted with Windows DPAPI for the current user; the page only ever sees the last 4 characters. Voice input (OpenAI or Gemini speech to text). The shorthand switch: on or off for AI apps and the panel alike, saved as the preference `shorthand: on|off`.
+- **Figure:** Nexiy stands on AxisVM's window. While anything works on that AxisVM, it roams along curved paths near its corner, with clicks passing through, and walks back home when the work ends. This covers the panel, its CLI, and AI apps working through the tools. Checked: it roamed during a 67-step regression run from outside the panel, and returned to its exact home.
 - **Responsiveness:** the panel waits for its engine off AxisVM's UI thread, so AxisVM never waits for the panel. Measured inside AxisVM 27, with the window pinged every 0.25 s while panel edits ran:
   - a one-line load edit: 6 ms longest pause
   - a section change on four members: 0.9 s, the time AxisVM itself takes to apply the change
@@ -113,10 +115,14 @@ A two-bay steel frame (HEB 200 columns, IPE 300 beams), with load panels on both
 
 ![AxisVM's own window, captured by Nextra: the two load panels in plan](report-img/axisvm-window.png)
 
+![Command mode: suggestions from the open model as you type](report-img/panel-command.png) ![Settings: In use now, keys, voice, command line](report-img/panel-settings.png)
+
 ## 4. Found on the way
 
 | Item | Status |
 |---|---|
+| **The panel's microphone had no access** (found inside AxisVM 27). The built-in page was loaded from a string, which Chromium does not treat as a secure page, so it had no `navigator.mediaDevices`. | Fixed: the page is served from a local folder under a private https name (WebView2 virtual host mapping). Verified: record, stop, and the add-on answers with a plain reason when voice is off. |
+| **AxisVM can stay running after a close sent while the panel is in front.** A close message that reaches AxisVM's main window while the panel has the focus (another program closing AxisVM, not the user) leaves the process running with its window gone. It is in 0.2.0 too. | Open. A user closing AxisVM with its X closes it in 2 to 3 s, also right after typing in the panel (checked several times). |
 | **The panel could not open inside AxisVM** (it had only been tested in a stand-in window). AxisVM loads add-ons from memory, so the add-on had no file path from which to find its WebView2 folder. AxisVM's UI thread also has no WinForms synchronisation context, so WebView2's start-up failed with CO_E_NOTINITIALIZED. | Fixed: the folder falls back to `<AxisVM>\AddOns\NextraAxisVM.deps`, window work is run on AxisVM's UI thread, and the context is installed before the panel is made. Verified inside AxisVM 27 (picture above). |
 | **AxisVM skipped the whole add-on** when one of its types referred to the WebView2 library it could not resolve at start-up. AxisVM reads every type of every add-on DLL. | Fixed: the panel window is now its own DLL in `AddOns\NextraAxisVM.deps`, loaded only when the panel opens. A check loads every type of the add-on the way AxisVM does. |
 | **Diaphragms through the API:** `model.Diaphragm.Add` accepts them, but AxisVM 27 R1b then stops the analysis with "I/O Error in reading model data from disk: TModel.Create". This reproduced on two models, and both analyse once the diaphragm is removed. | Not offered. Use `rigid`, or define the diaphragm in AxisVM. |
@@ -125,7 +131,7 @@ A two-bay steel frame (HEB 200 columns, IPE 300 beams), with load panels on both
 | **"Model.axs" trap:** AxisVM names a new model `Model.axs` in the last folder used, and an analysis saves there. | Guarded since 2 December: a new model is not analysed until it is saved elsewhere. |
 
 ## 5. How it was checked
-- **Regression:** `test/regress.py` drives AxisVM through the same tools an AI uses. It has 67 steps, each with a hand value. On the final build it passed 67/67 on AxisVM 27, both without and with Nexiy's panel open, and 67/67 on AxisVM X8.
+- **Regression:** `test/regress.py` drives AxisVM through the same tools an AI uses. It has 67 steps, each with a hand value. On the final build (0.2.1) it passed 67/67 on AxisVM 27 with Nexiy's panel open and 67/67 on AxisVM X8; 0.2.0 also passed on AxisVM 27 without the panel. The key store and the proxy's refusals have 18 offline checks (no network calls); the engine has 14 unit tests.
 - **Offline unit tests:** 14 tests of parsers, ops translation, arc geometry and project notes, run without AxisVM.
 - **Panel harness:** a stand-in window drove the real panel against AxisVM. It built a model, saved it, analysed it and read the reactions, 30 kN as by hand, while timing the UI thread.
 - **Panel inside AxisVM 27:** the panel was opened through the add-on, and shorthand was typed into it as a user would. AxisVM's window was pinged throughout.

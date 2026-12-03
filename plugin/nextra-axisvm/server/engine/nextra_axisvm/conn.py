@@ -220,12 +220,34 @@ def not_found_message():
     return "AxisVM is not running. Ask the user to open AxisVM themselves and their model, then go to the Elements tab and click the green Nextra N icon to start linking."
 
 
+ACTIVE = {"tool": None, "pid": 0}
+
+
+def activity(pid, busy):
+    """Nexiy (the add-on's figure on AxisVM's window) roams while a tool works on this AxisVM, as in NextraRhinoGh.
+    A marker file, %APPDATA%/NextraAxisVM/instances/activity-<pid>.txt ("1" busy, "0" idle): no COM call is spent on it,
+    so it can never wait for a busy AxisVM. Never raises."""
+    try:
+        d = os.path.join(os.environ.get("APPDATA", ""), "NextraAxisVM", "instances")
+        with open(os.path.join(d, "activity-%d.txt" % int(pid)), "w") as f:
+            f.write("1" if busy else "0")
+    except Exception:
+        pass
+
+
+def _mark(s):
+    if ACTIVE["tool"] and not ACTIVE["pid"] and s is not None:
+        ACTIVE["pid"] = s.pid
+        activity(s.pid, True)
+    return s
+
+
 def get():
     """The bound, live AxisVM session. Attaches on first use; reconnects if AxisVM restarted with the same file."""
     global _session
     _initial_binding()
     if _session is not None and _session.alive():
-        return _session
+        return _mark(_session)
     _session = None
     b = STATE.get("bound")
     allc = instances()
@@ -256,7 +278,7 @@ def get():
         c = reach[0]
     _session = attach(int(c["pid"]), c.get("host_moniker"))
     STATE["bound"] = {"pid": _session.pid, "file": c.get("file") or STATE.get("bound", {}).get("file")}
-    return _session
+    return _mark(_session)
 
 
 def attach(pid, moniker=None):

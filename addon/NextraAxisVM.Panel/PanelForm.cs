@@ -23,7 +23,11 @@ namespace NextraAxisVM.Assistant
     ///   the page queues messages; this window drains the queue every 50 ms (window.__nxDrain(), URL-encoded JSON array of
     ///   JSON strings) and answers each one by id (window.__nxReply(id, json)).
     ///   kinds: tool {tool, args} · cliDetect · cliStart {cli, prompt, model} · cliPoll {run} · cliCancel {run} · state ·
-    ///          close · status. Anything else is answered "not in this build" (never dropped: the page would wait forever).
+    ///          close · status · settings · assistantSet {mode, decider, chat, cli, cli_model, transcribe, transcribe_model} ·
+    ///          keySet {provider, key} · keyRemove {provider} · ai {provider, method, path, body, beta} ·
+    ///          transcribe {audio (base64), mime, provider?, model?}. The voice and key kinds are NextraRhinoGh's, unchanged.
+    ///          Anything else is answered "not in this build" (never dropped: the page would wait forever).
+    ///   Keys: the page sends a key once (keySet) and only ever gets back "…abcd" (KeyStore.Hint); AiProxy adds it to requests.
     /// Threading: tool calls go to the panel's engine (EngineWorker) and are awaited OFF the UI thread; only the reply is
     /// marshalled back (BeginInvoke). AxisVM's UI thread never waits for the engine (the engine's COM calls need it).
     /// </summary>
@@ -90,7 +94,16 @@ namespace NextraAxisVM.Assistant
                 };
                 var page = Path.Combine(WebViewDeps.Folder, "assistant", "assistant.html");
                 if (File.Exists(page)) _web.CoreWebView2.Navigate(new Uri(page).AbsoluteUri);
-                else _web.CoreWebView2.NavigateToString(BuiltInPage());
+                else
+                {
+                    // the built-in page from a folder under a private https name: a secure context, so the microphone is
+                    // allowed (a page from NavigateToString has no navigator.mediaDevices)
+                    var dir = Path.Combine(EngineWorker.LocalDir, "panel");
+                    Directory.CreateDirectory(dir);
+                    File.WriteAllText(Path.Combine(dir, "panel.html"), BuiltInPage());
+                    _web.CoreWebView2.SetVirtualHostNameToFolderMapping("nexiy.axisvm.local", dir, CoreWebView2HostResourceAccessKind.Deny);
+                    _web.CoreWebView2.Navigate("https://nexiy.axisvm.local/panel.html");
+                }
                 _poll.Start();
             }
             catch (Exception ex)
@@ -190,11 +203,79 @@ namespace NextraAxisVM.Assistant
                     PanelHost.CliBusy = false;
                     Reply(id, new Dictionary<string, object>());
                     break;
+                case "settings":
+                    Reply(id, new Dictionary<string, object>
+                    {
+                        { "mode", AssistantSettings.Get("mode", "cmd") },
+                        { "decider", AssistantSettings.Get("decider", "") },
+                        { "chat", AssistantSettings.Get("chat", "") },
+                        { "cli", AssistantSettings.Get("cli", "") },
+                        { "cliModel", AssistantSettings.Get("cli_model", "") },
+                        { "transcribe", AssistantSettings.Get("transcribe", "off") },
+                        { "transcribeModel", AssistantSettings.Get("transcribe_model", "") },
+                        { "keys", KeyStore.Saved() },
+                        { "hints", KeyStore.Hints() },
+                        { "providers", KeyStore.Providers.Select(p => (object)new Dictionary<string, object> { { "id", p }, { "label", KeyStore.Label(p) } }).ToArray() },
+                    });
+                    break;
+                case "assistantSet":
+                    foreach (var k in AssistantSettings.Keys)
+                        if (m.ContainsKey(k) && m[k] is string) AssistantSettings.Set(k, (string)m[k]);
+                    Reply(id, new Dictionary<string, object>());
+                    break;
+                case "keySet":
+                {
+                    string provider = Str(m, "provider"), key = Str(m, "key");
+                    m.Remove("key");
+                    Task.Run(async () =>
+                    {
+                        Dictionary<string, object> r;
+                        try
+                        {
+                            KeyStore.Set(provider, key);
+                            var check = await AiProxy.Check(provider).ConfigureAwait(false);
+                            r = new Dictionary<string, object> { { "ok", check == "works" }, { "text", check }, { "hint", KeyStore.Hint(provider) } };
+                        }
+                        catch (Exception e) { r = new Dictionary<string, object> { { "ok", false }, { "text", e.Message } }; }
+                        Reply(id, r);
+                    });
+                    break;
+                }
+                case "keyRemove":
+                    KeyStore.Clear(Str(m, "provider"));
+                    Reply(id, new Dictionary<string, object> { { "hints", KeyStore.Hints() } });
+                    break;
+                case "ai":
+                {
+                    string provider = Str(m, "provider"), method = Str(m, "method"), path = Str(m, "path"), body = Str(m, "body"), beta = Str(m, "beta");
+                    Task.Run(async () =>
+                    {
+                        var r = await AiProxy.Forward(provider, method, path, body, default(System.Threading.CancellationToken), beta).ConfigureAwait(false);
+                        Reply(id, new Dictionary<string, object> { { "status", r.Status }, { "body", r.Body }, { "contentType", r.ContentType }, { "retryAfter", r.RetryAfter } });
+                    });
+                    break;
+                }
+                case "transcribe":
+                {
+                    // the microphone's recording (base64) to text, with the provider chosen in the settings
+                    string provider = Str(m, "provider") ?? AssistantSettings.Get("transcribe", "off");
+                    string model = Str(m, "model") ?? AssistantSettings.Get("transcribe_model", "");
+                    string mime = Str(m, "mime"), b64 = Str(m, "audio") ?? "";
+                    Task.Run(async () =>
+                    {
+                        Dictionary<string, object> r;
+                        try { r = new Dictionary<string, object> { { "ok", true }, { "text", await AiProxy.Transcribe(provider, model, Convert.FromBase64String(b64), mime).ConfigureAwait(false) } }; }
+                        catch (Exception e) { r = new Dictionary<string, object> { { "ok", false }, { "text", e.Message } }; }
+                        Reply(id, r);
+                    });
+                    break;
+                }
                 case "state":
                     Reply(id, new Dictionary<string, object>
                     {
                         { "host", "axisvm" }, { "pid", Publisher.Pid }, { "addon", Host.AddonVersion },
-                        { "engine", PanelHost.Engine.Running }, { "bridge", EngineWorker.BridgeAndEngine().Item1 ?? "" }
+                        { "engine", PanelHost.Engine.Running }, { "bridge", EngineWorker.BridgeAndEngine().Item1 ?? "" },
+                        { "avatar", Avatar() }
                     });
                     break;
                 case "status":
@@ -209,6 +290,24 @@ namespace NextraAxisVM.Assistant
                     Reply(id, EngineWorker.Reply(false, "not in this build of the AxisVM panel: " + Str(m, "kind")));
                     break;
             }
+        }
+
+        static string _avatar;
+        /// <summary>Nexiy's figure for the page's header, as a PNG data URL (the same drawing as the figure on AxisVM's window).</summary>
+        static string Avatar()
+        {
+            if (_avatar != null) return _avatar;
+            try
+            {
+                using (var bmp = NexiyIcon.Figure(96))
+                using (var ms = new MemoryStream())
+                {
+                    bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+                    _avatar = "data:image/png;base64," + Convert.ToBase64String(ms.ToArray());
+                }
+            }
+            catch { _avatar = ""; }
+            return _avatar;
         }
 
         /// <summary>Runs a script in the page (UI thread; for the test harness).</summary>

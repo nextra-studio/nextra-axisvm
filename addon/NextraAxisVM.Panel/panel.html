@@ -3,55 +3,172 @@
 <head>
 <meta charset="utf-8">
 <title>Nexiy</title>
+<!-- Nexiy's panel inside AxisVM: NextraRhinoGh's assistant layout (chat view + a separate settings view with "‹ Chat"),
+     in NextraAxisVM's colours. Three modes: Command (shorthand typed by the person, with suggestions), Quick (the decision
+     API: needs the AxisVM decision chain) and LLM (the person's own CLI). Host protocol: NextraRhinoGh's (PanelForm.cs). -->
 <style>
-  :root { --lime: #a6e553; --ink: #1c2a22; --bg: #f6f8fb; --line: #dfe5ec; --mute: #6b7785; --err: #b3261e; }
+  :root { --lime: #a6e553; --lime-2: #eef8df; --lime-3: #e3f1cf; --ink: #1c2a22; --bg: #f3f6f2; --card: #fff; --line: #dfe6dc; --mute: #6b7785; --err: #b3261e; }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
-  body { font: 13px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--ink); background: var(--bg); display: flex; flex-direction: column; }
-  header { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); background: #fff; }
-  header b { font-size: 14px; }
-  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 0 2px var(--ink) inset; }
-  .dot.busy { animation: pulse 0.9s ease-in-out infinite; }
-  @keyframes pulse { 50% { transform: scale(1.35); } }
-  .seg { margin-left: auto; display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
-  .seg button { border: 0; background: #fff; padding: 4px 9px; cursor: pointer; font: inherit; color: var(--mute); }
+  body { font: 13.5px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+  button { font: inherit; color: inherit; }
+  .view { height: 100%; display: none; flex-direction: column; }
+  .view.on { display: flex; }
+  header { display: flex; align-items: center; gap: 10px; padding: 10px 12px 6px; }
+  .avatar { width: 34px; height: 34px; object-fit: contain; }
+  .who b { display: block; font-size: 15px; line-height: 1.1; }
+  .who span { font-size: 12px; color: var(--mute); }
+  #pill { display: flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--card); border-radius: 999px; padding: 3px 10px; font-size: 12px; color: var(--mute); white-space: nowrap; }
+  #pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 0 1.5px var(--ink) inset; }
+  #pill.busy i { animation: pulse 0.9s ease-in-out infinite; }
+  #pill.err i { background: var(--err); box-shadow: none; }
+  @keyframes pulse { 50% { transform: scale(1.4); } }
+  .icons { margin-left: auto; display: flex; gap: 2px; }
+  .icon { width: 30px; height: 30px; border: 0; background: none; border-radius: 8px; cursor: pointer; display: grid; place-items: center; }
+  .icon:hover, .icon.on { background: var(--lime-3); }
+  .icon svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; }
+  .back { display: flex; align-items: center; gap: 4px; border: 1px solid var(--line); background: var(--card); border-radius: 10px; padding: 4px 10px 4px 7px; cursor: pointer; font-weight: 600; }
+  .back svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 2.2; stroke-linecap: round; }
+  .modes { display: flex; align-items: center; gap: 8px; padding: 2px 12px 8px; }
+  .seg { display: inline-flex; gap: 2px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 3px; }
+  .seg button { border: 0; background: none; border-radius: 9px; padding: 5px 11px; cursor: pointer; color: var(--mute); font-weight: 600; }
   .seg button.on { background: var(--ink); color: #fff; }
-  #cli { font: inherit; border: 1px solid var(--line); border-radius: 6px; padding: 3px; display: none; }
-  #log { flex: 1; overflow-y: auto; padding: 10px; }
-  .msg { margin: 0 0 10px; white-space: pre-wrap; word-break: break-word; }
-  .me { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-family: Consolas, monospace; font-size: 12px; }
-  .out { font-family: Consolas, monospace; font-size: 12px; }
-  .ai { }
-  .step { color: var(--mute); font-size: 12px; margin: 0 0 4px; }
-  .err { color: var(--err); }
-  .hint { color: var(--mute); font-size: 12px; }
-  .bar { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 10px 0; }
-  .bar button { font: inherit; font-size: 12px; border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 3px 8px; cursor: pointer; }
-  .bar button:hover { border-color: var(--ink); }
-  form { display: flex; gap: 6px; padding: 8px 10px 10px; }
-  textarea { flex: 1; resize: none; height: 74px; font: 12px Consolas, monospace; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
-  form button { width: 64px; border: 0; border-radius: 8px; background: var(--ink); color: #fff; font: inherit; cursor: pointer; }
-  form button:disabled { opacity: 0.5; cursor: default; }
-  a { color: var(--ink); }
+  .seg button[hidden] { display: none; }
+  #modeNote { margin-left: auto; font-size: 12px; color: var(--mute); text-align: right; }
+  #log { flex: 1; overflow-y: auto; padding: 4px 12px 10px; display: flex; flex-direction: column; gap: 10px; }
+  .card { align-self: flex-start; max-width: 94%; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 10px 12px; box-shadow: 0 1px 2px rgba(0,0,0,0.04); }
+  .me { align-self: flex-end; max-width: 88%; background: var(--lime-2); border: 1px solid #cfe7ad; border-radius: 16px; padding: 9px 12px; white-space: pre-wrap; word-break: break-word; }
+  .me.code { font: 12.5px Consolas, monospace; }
+  .text { white-space: pre-wrap; word-break: break-word; }
+  .text.code { font: 12px Consolas, monospace; }
+  .card.err .text { color: var(--err); }
+  .meta { margin-top: 6px; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--mute); font-weight: 600; }
+  .meta.open + .steps { display: block; }
+  .steps { display: none; margin-top: 4px; font: 11.5px Consolas, monospace; color: var(--mute); white-space: pre-wrap; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .chip { border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: 5px 10px; cursor: pointer; font-size: 12.5px; }
+  .chip:hover { border-color: var(--ink); }
+  .intro code { font: 12px Consolas, monospace; }
+  .intro a { color: var(--ink); }
+  .bottom { padding: 8px 12px 6px; position: relative; }
+  #sug { position: absolute; left: 12px; right: 12px; bottom: calc(100% - 4px); background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 6px 18px rgba(0,0,0,0.10); padding: 4px; display: none; max-height: 230px; overflow-y: auto; }
+  #sug.on { display: block; }
+  .sg { display: flex; gap: 10px; align-items: baseline; padding: 5px 8px; border-radius: 8px; cursor: pointer; }
+  .sg.on, .sg:hover { background: var(--lime-2); }
+  .sg b { font: 600 12.5px Consolas, monospace; white-space: nowrap; }
+  .sg span { font-size: 12px; color: var(--mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .box { display: flex; align-items: flex-end; gap: 6px; background: var(--card); border: 1.5px solid var(--ink); border-radius: 18px; padding: 6px 6px 6px 12px; }
+  textarea { flex: 1; resize: none; border: 0; outline: 0; background: none; font: 13.5px "Segoe UI", system-ui, sans-serif; min-height: 22px; max-height: 140px; padding: 5px 0; overflow-y: hidden; }
+  .box.code textarea { font: 12.5px Consolas, monospace; }
+  .round { width: 34px; height: 34px; flex: none; border-radius: 11px; border: 0; cursor: pointer; display: grid; place-items: center; }
+  .round svg { width: 17px; height: 17px; }
+  #mic { background: none; color: var(--mute); }
+  #mic svg { stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; }
+  #mic.rec { background: var(--err); color: #fff; }
+  #go { background: var(--ink); color: var(--lime); }
+  #go svg { fill: currentColor; }
+  #go:disabled { opacity: 0.45; cursor: default; }
+  .foot { font-size: 11px; color: var(--mute); padding: 4px 4px 2px; }
+  /* settings view */
+  .sbody { flex: 1; overflow-y: auto; margin: 0 8px 8px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; }
+  .inuse { margin: 12px; background: var(--lime-2); border: 1px solid #cfe7ad; border-radius: 14px; padding: 10px 14px; }
+  .inuse h4 { margin: 0 0 6px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #4c7a1e; }
+  .inuse div { display: flex; gap: 10px; font-size: 13px; padding: 2px 0; }
+  .inuse div span:first-child { width: 112px; color: var(--mute); flex: none; }
+  .inuse div span:last-child { font-weight: 600; }
+  .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); padding: 0 10px; }
+  .tabs button { border: 0; background: none; padding: 8px 10px; cursor: pointer; color: var(--mute); border-bottom: 2px solid transparent; }
+  .tabs button.on { color: var(--ink); border-bottom-color: var(--ink); font-weight: 600; }
+  .pane { display: none; padding: 12px 14px; }
+  .pane.on { display: block; }
+  .hint { color: var(--mute); font-size: 12px; margin: 4px 0 10px; }
+  .krow { display: grid; grid-template-columns: 74px 1fr auto; gap: 6px 8px; align-items: center; margin: 0 0 10px; }
+  .krow b { font-size: 13px; }
+  .krow input, .field select, .field input { font: inherit; border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; background: #fff; min-width: 0; }
+  .krow .acts { display: flex; gap: 4px; }
+  .btn { border: 1px solid var(--line); background: #f7f9f6; border-radius: 10px; padding: 6px 11px; cursor: pointer; }
+  .btn:hover { border-color: var(--ink); }
+  .krow small { grid-column: 2 / 4; color: var(--mute); font-size: 11.5px; margin-top: -4px; }
+  .field { display: grid; grid-template-columns: 112px 1fr; gap: 8px; align-items: center; margin: 0 0 10px; }
+  .field label { color: var(--mute); }
+  .sep { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
 </style>
 </head>
 <body>
+<!-- ======================== chat ======================== -->
+<div class="view on" id="chatView">
 <header>
-  <span class="dot" id="dot"></span><b>Nexiy</b>
-  <div class="seg"><button id="mShort" class="on" title="Model changes as shorthand lines; no AI">Shorthand</button><button id="mAi" title="Your own AI command-line tool works this AxisVM">AI</button></div>
-  <select id="cli" title="Which AI command-line tool"></select>
+  <img class="avatar" alt="">
+  <div class="who"><b>Nexiy</b><span>Nextra assistant</span></div>
+  <div id="pill"><i></i><span id="pillText">Ready</span></div>
+  <div class="icons">
+    <button class="icon" id="new" title="New chat (clears this list; the model is not changed)" aria-label="New chat"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button class="icon" id="gear" title="Settings: connection, keys, voice, command line" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
+    <button class="icon" id="close" title="Close the panel (Nexiy stays on AxisVM's window)" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
 </header>
-<div id="log">
-  <p class="msg hint" id="intro">Shorthand: one model change per line, all lines one undo step. Example:<br><code>use mat=S 235 sec=IPE 300<br>beam 0,0,3 6,0,3<br>support 0,0,3 6,0,3 pinned<br>case Q<br>load Q l1 qz=-5</code><br>Ctrl+Enter runs. <a href="#" id="guide">The shorthand guide</a> · <a href="#" id="status">Connection</a></p>
+<div class="modes">
+  <div class="seg">
+    <button id="mCmd" data-m="cmd" title="Command: type shorthand lines, with suggestions; all lines one undo step, no AI">Command</button>
+    <button id="mQuick" data-m="quick" title="Quick: the decision API picks one function (fast, cheap), one undo step">Quick</button>
+    <button id="mLlm" data-m="llm" title="LLM: your own Claude Code, Codex or Gemini CLI works with every tool">LLM</button>
+  </div>
+  <div id="modeNote"></div>
 </div>
-<div class="bar">
-  <button data-q='{"tool":"query","args":{}}'>Model</button>
-  <button data-q='{"tool":"undo","args":{"steps":1}}'>Undo</button>
-  <button data-q='{"tool":"edit","args":{"analyze":"linear"}}'>Analyze</button>
-  <button data-q='{"tool":"query","args":{"scope":"results","combo":"envelope:uls"}}'>ULS envelope</button>
-  <button data-q='{"tool":"query","args":{"scope":"results","kind":"design"}}'>Design</button>
+<div id="log"></div>
+<div class="bottom">
+  <div id="sug" role="listbox"></div>
+  <form class="box code" id="f">
+    <textarea id="t" rows="1" spellcheck="false"></textarea>
+    <button type="button" class="round" id="mic" title="Speak: click to record, click again to stop (speech to text; Settings › Voice)" aria-label="Speak"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+    <button class="round" id="go" title="Send" aria-label="Send"><svg viewBox="0 0 24 24"><path d="M3 11.5L20 4l-6.5 17-2.6-7z"/></svg></button>
+  </form>
+  <div class="foot" id="foot"></div>
 </div>
-<form id="f"><textarea id="t" spellcheck="false" placeholder="beam 0,0,0 6,0,0 sec=IPE 300 mat=S 235"></textarea><button id="go">Run</button></form>
+</div>
+
+<!-- ======================== settings ======================== -->
+<div class="view" id="setView">
+<header>
+  <button class="back" id="back" aria-label="Back to chat"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>Chat</button>
+  <img class="avatar" alt="">
+  <div class="who"><b>Nexiy</b><span>Settings</span></div>
+  <div class="icons">
+    <button class="icon on" title="Settings" aria-label="Settings (open)"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></button>
+    <button class="icon" id="close2" title="Close the panel" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+</header>
+<div class="sbody">
+  <div class="inuse"><h4>In use now</h4>
+    <div><span>Mode</span><span id="uMode"></span></div>
+    <div><span>LLM works with</span><span id="uLlm"></span></div>
+    <div><span>Quick decides</span><span id="uQuick"></span></div>
+    <div><span>Speech</span><span id="uVoice"></span></div>
+    <div><span>Shorthand</span><span id="uShort"></span></div>
+  </div>
+  <div class="tabs">
+    <button data-tab="conn" class="on">Connection</button><button data-tab="voice">Voice</button><button data-tab="cmd">Command line</button>
+  </div>
+  <div class="pane on" id="p-conn">
+    <div class="field"><label>LLM mode uses</label><select id="cliSel"></select></div>
+    <div class="hint">Your own CLI (Claude Code, Codex or Gemini CLI), signed in with your own plan. It works this AxisVM with every NextraAxisVM tool.</div>
+    <hr class="sep">
+    <div class="hint" style="margin-top:0">API keys: your own, encrypted for your Windows account on this PC (never in a plain file). Quick needs a decision key (OpenAI, Jev or Gemini); voice needs OpenAI or Gemini. The panel only ever shows the last 4 characters.</div>
+    <div id="keys"></div>
+  </div>
+  <div class="pane" id="p-voice">
+    <div class="field"><label>Speech to text</label><select id="vProv"><option value="off">off</option><option value="openai">OpenAI</option><option value="gemini">Gemini</option></select></div>
+    <div class="field"><label>Model</label><input id="vModel" placeholder="default"></div>
+    <div class="hint">With speech on, click the microphone next to the text box, speak, and click it again (60 s at most). The words land in the box; nothing is sent until you press Send. Default models: gpt-transcribe (OpenAI), gemini-3.5-transcribe (Gemini).</div>
+  </div>
+  <div class="pane" id="p-cmd">
+    <div class="field"><label>Shorthand</label><div class="seg"><button id="shOn">On</button><button id="shOff">Off</button></div></div>
+    <div class="hint">On: AI apps (Claude, ChatGPT, your CLI) change the model with shorthand, one checked call and one undo step each, and the panel shows the Command mode with suggestions as you type.<br>Off: AI apps write Python scripts instead, and the Command mode is hidden. Saved as your preference <code>shorthand: on|off</code>, the same one AI apps read.</div>
+    <div class="hint"><a href="#" id="guide2">The shorthand guide</a></div>
+  </div>
+</div>
+</div>
+
 <script>
 (() => {
   // ---- host protocol (as NextraRhinoGh's assistant page): queue, drained by the host; replies by id
@@ -61,65 +178,324 @@
   const send = (kind, data = {}) => new Promise((res) => { const id = next++; wait.set(id, res); q.push(JSON.stringify({ ...data, id, kind })); });
 
   const $ = (id) => document.getElementById(id);
-  const log = $('log'), t = $('t'), go = $('go'), dot = $('dot'), cliSel = $('cli');
-  let mode = 'short', running = 0;
-  const busy = (d) => { running += d; dot.classList.toggle('busy', running > 0); go.disabled = running > 0 && mode === 'ai'; };
-  const add = (cls, text) => { const p = document.createElement('p'); p.className = 'msg ' + cls; p.textContent = text; log.appendChild(p); log.scrollTop = log.scrollHeight; return p; };
+  const log = $('log'), t = $('t'), go = $('go');
+  let mode = 'cmd', running = 0, current = null, settings = {}, clis = [], shorthand = true;
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const scroll = () => { log.scrollTop = log.scrollHeight; };
+  const pill = (text, cls) => { $('pillText').textContent = text; $('pill').className = cls || ''; };
+  const busy = (d) => { running += d; if (running > 0) pill('Working…', 'busy'); go.disabled = running > 0 && mode === 'llm'; };
+  const me = (text, code) => { log.appendChild(el('div', 'me' + (code ? ' code' : ''), text)); scroll(); };
+  const secs = (t0) => ((Date.now() - t0) / 1000).toFixed(1) + ' s';
+  const changes = (name) => name === 'edit' || name === 'run' || name === 'ops';
+  const cliLabel = () => (clis.find((c) => c.id === settings.cli) || clis[0] || {}).label || '';
+  const cliId = () => (clis.find((c) => c.id === settings.cli) || clis[0] || {}).id || '';
 
-  async function tool(name, args, label) {
-    add('me', label || (name + ' ' + JSON.stringify(args)));
-    busy(1);
-    try { const r = await send('tool', { tool: name, args }); add('out' + (r.ok === false ? ' err' : ''), r.text || '(no text)'); }
-    finally { busy(-1); }
+  function card(text, opts = {}) {
+    const c = el('div', 'card' + (opts.err ? ' err' : ''));
+    c.appendChild(el('div', 'text' + (opts.code ? ' code' : ''), text));
+    if (opts.meta) {
+      const has = opts.steps && opts.steps.length;
+      const m = el('div', 'meta', (has ? '▸ ' : '') + opts.meta);
+      c.appendChild(m);
+      if (has) { c.appendChild(el('div', 'steps', opts.steps.join('\n'))); m.style.cursor = 'pointer'; m.onclick = () => { m.classList.toggle('open'); m.textContent = (m.classList.contains('open') ? '▾ ' : '▸ ') + opts.meta; }; }
+    }
+    if (opts.undo) {
+      const row = el('div', 'chips'), u = el('button', 'chip', 'Undo');
+      u.onclick = () => { u.disabled = true; tool('undo', { steps: 1 }, 'Undo', false); };
+      row.appendChild(u); c.appendChild(row);
+    }
+    log.appendChild(c); scroll(); return c;
+  }
+
+  async function tool(name, args, label, echo = true) {
+    if (echo) me(label || (name + ' ' + JSON.stringify(args)), name === 'edit' && args.ops);
+    busy(1); const t0 = Date.now();
+    try {
+      const r = await send('tool', { tool: name, args });
+      const bad = r.ok === false;
+      card(r.text || '(no text)', { code: true, err: bad, meta: '1 tool call · ' + secs(t0), undo: !bad && changes(name) });
+      pill(bad ? 'Not applied' : (changes(name) ? 'Applied' : 'Ready'), bad ? 'err' : '');
+      if (!bad && changes(name)) loadModelLists();
+    } finally { busy(-1); if (running === 0 && $('pillText').textContent === 'Working…') pill('Ready'); }
   }
 
   async function ask(prompt) {
-    const cli = cliSel.value;
-    if (!cli) { add('err', 'No AI command-line tool found (Claude Code, Codex or Gemini CLI). Install one and sign in, then reopen the panel.'); return; }
-    add('me', prompt);
-    busy(1);
+    const cli = cliId();
+    if (!cli) { card('LLM mode needs a CLI: Claude Code, Codex or Gemini CLI. Install one and sign in, then reopen the panel.', { err: true }); return; }
+    me(prompt);
+    busy(1); const t0 = Date.now(); const steps = []; let calls = 0, edited = false;
     try {
-      const start = await send('cliStart', { cli, prompt, model: '' });
-      if (start.error) { add('err', start.error); return; }
+      const start = await send('cliStart', { cli, prompt, model: settings.cliModel || '' });
+      if (start.error) { card(start.error, { err: true }); pill('Not applied', 'err'); return; }
+      current = start.id;
       for (;;) {
         await new Promise((r) => setTimeout(r, 800));
         const p = await send('cliPoll', { run: start.id });
         for (const e of p.events || []) {
-          if (e.kind === 'tool') add('step', '→ ' + (e.tool || 'tool') + ' ' + (e.text || ''));
-          else if (e.text && e.text.trim()) add('step', e.text.trim().slice(0, 400));
+          if (e.kind === 'tool') { calls++; if (/edit|run|undo|ops/.test(e.tool || '')) edited = true; steps.push('→ ' + (e.tool || 'tool') + ' ' + (e.text || '')); $('pillText').textContent = 'Working… ' + (e.tool || ''); }
+          else if (e.text && e.text.trim()) steps.push(e.text.trim().slice(0, 400));
         }
-        if (p.done) { if (p.error) add('err', p.error); else add('ai', p.final || '(done)'); break; }
+        if (p.done) {
+          const meta = calls + ' tool call' + (calls === 1 ? '' : 's') + ' · ' + secs(t0) + ' · ' + cliLabel();
+          if (p.error) { card(p.error, { err: true, meta, steps }); pill('Stopped', 'err'); }
+          else { card(p.final || '(done)', { meta, steps, undo: edited }); pill(edited ? 'Applied' : 'Ready'); }
+          break;
+        }
       }
-    } finally { busy(-1); }
+    } finally { current = null; busy(-1); }
   }
 
-  function setMode(m) {
+  // ---- modes
+  const MODE_TEXT = {
+    cmd: { ph: 'beam 0,0,3 6,0,3 sec=IPE 300 mat=S 235', foot: 'Enter to send · Shift+Enter new line · Tab takes a suggestion · every send is one undo step' },
+    quick: { ph: 'Ask Nexiy… put an IPE 300 beam from 0,0,3 to 6,0,3', foot: 'Quick: the decision API picks one function · one undo step' },
+    llm: { ph: 'Ask Nexiy… a 2-bay steel frame, 6 m spans; check the beams', foot: 'Enter to send · Shift+Enter new line · Esc to stop · every change is one undo step' },
+  };
+  function intro() {
+    const c = card('');
+    c.classList.add('intro');
+    const chips = [];
+    if (mode === 'cmd') {
+      c.firstChild.innerHTML = 'Command: one model change per line (shorthand); all lines are one undo step. Start typing and pick from the suggestions. For example:<br><code>use mat=S 235 sec=IPE 300<br>beam 0,0,3 6,0,3<br>support 0,0,3 6,0,3 pinned<br>case Q<br>load Q l1 qz=-5</code><br><a href="#" class="guide">The shorthand guide</a> · <a href="#" class="status">Connection</a>';
+      chips.push(['Model', { tool: 'query', args: {} }], ['Analyse', { tool: 'edit', args: { analyze: 'linear' } }], ['ULS envelope', { tool: 'query', args: { scope: 'results', combo: 'envelope:uls' } }], ['Design', { tool: 'query', args: { scope: 'results', kind: 'design' } }]);
+    } else if (mode === 'quick') {
+      c.firstChild.innerHTML = 'Quick is the decision API, as in NextraRhinoGh: a request in your words, the decision API picks one AxisVM function and fills it, and it runs as one undo step, with no chat model.<br><br><b>Not in this build yet.</b> The AxisVM decision chain is being made; until then use Command (shorthand) or LLM.';
+    } else {
+      c.firstChild.innerHTML = 'LLM: your own CLI (' + (cliLabel() || 'none found') + ') works this AxisVM with every NextraAxisVM tool. Each change is an undo step.';
+      chips.push(['Check the model and summarise it', null], ['Analyse and show the largest reactions', null], ['Which beams are most utilised?', null]);
+    }
+    if (chips.length) {
+      const row = el('div', 'chips');
+      for (const [label, d] of chips) { const b = el('button', 'chip', label); b.onclick = () => d ? tool(d.tool, d.args, label) : ask(label); row.appendChild(b); }
+      c.appendChild(row);
+    }
+    c.querySelectorAll('.guide').forEach((g) => g.onclick = (e) => { e.preventDefault(); tool('query', { scope: 'docs', filter: 'shorthand' }, 'The shorthand guide'); });
+    c.querySelectorAll('.status').forEach((s) => s.onclick = (e) => { e.preventDefault(); send('status'); });
+  }
+  function setMode(m, save) {
+    if (m === 'cmd' && !shorthand) m = 'llm';
     mode = m;
-    $('mShort').classList.toggle('on', m === 'short'); $('mAi').classList.toggle('on', m === 'ai');
-    cliSel.style.display = m === 'ai' ? 'block' : 'none';
-    t.placeholder = m === 'ai' ? 'Ask: a 2-bay steel frame, 6 m spans, 4 kN/m snow; check the beams' : 'beam 0,0,0 6,0,0 sec=IPE 300 mat=S 235';
-    go.textContent = m === 'ai' ? 'Ask' : 'Run';
+    if (save) send('assistantSet', { mode: m });
+    document.querySelectorAll('.modes .seg button').forEach((b) => b.classList.toggle('on', b.dataset.m === m));
+    $('mCmd').hidden = !shorthand;
+    $('modeNote').textContent = m === 'llm' ? cliLabel() : m === 'quick' ? (settings.decider || '') : '';
+    $('f').classList.toggle('code', m === 'cmd');
+    t.placeholder = MODE_TEXT[m].ph; $('foot').textContent = MODE_TEXT[m].foot;
+    go.disabled = m === 'quick';
+    hideSug();
+    log.innerHTML = ''; intro();
   }
-  $('mShort').onclick = () => setMode('short');
-  $('mAi').onclick = () => setMode('ai');
-  $('guide').onclick = (e) => { e.preventDefault(); tool('query', { scope: 'docs', filter: 'shorthand' }, 'shorthand guide'); };
-  $('status').onclick = (e) => { e.preventDefault(); send('status'); };
-  document.querySelectorAll('.bar button').forEach((b) => b.onclick = () => { const d = JSON.parse(b.dataset.q); tool(d.tool, d.args, b.textContent); });
+  document.querySelectorAll('.modes .seg button').forEach((b) => b.onclick = () => setMode(b.dataset.m, true));
+  $('new').onclick = () => { log.innerHTML = ''; intro(); pill('Ready'); };
+  $('close').onclick = $('close2').onclick = () => send('close');
 
+  // ---- command line suggestions: shorthand words, then their keys, then the model's own names (cases, sections, materials)
+  const WORDS = [
+    ['beam', 'beam x,y,z x,y,z sec= mat=', 'members along a polyline (also column, rib, truss)'],
+    ['column', 'column x,y,z x,y,z sec= @ x=0:6:24', 'a column; @ repeats it'],
+    ['truss', 'truss x,y,z x,y,z sec=', 'truss members (axial only)'],
+    ['rib', 'rib x,y,z x,y,z sec=', 'a rib on a slab edge'],
+    ['slab', 'slab x,y,z x,y,z x,y,z … t= mat=', 'a plate (also plate, shell, wall, membrane)'],
+    ['wall', 'wall x,y,z x,y,z x,y,z … t= mat=', 'a wall'],
+    ['shell', 'shell x,y,z … t= mat=', 'a shell, or from lines: shell l1 l2 l3 l4'],
+    ['hole', 'hole d1 x,y,z x,y,z x,y,z …', 'a hole in a surface'],
+    ['support', 'support n1 n4 fixed', 'fixed | pinned | roller | xyz | k=…; or z=0 for a plane'],
+    ['release', 'release l9 both=hinge', 'end releases: start= end= both= hinge | rigid'],
+    ['case', 'case G self', 'a load case; self = self-weight; group='],
+    ['load', 'load Q l1 qz=-5', 'area pz · member qz · nodal fz · temperature dt'],
+    ['combo', 'combo ULS = 1.35 G + 1.5 Q', 'a load combination'],
+    ['set', 'set l3 l4 sec=IPE 360', 'change section, material, type or axis'],
+    ['delete', 'delete l3 d2 n7', 'delete elements (AxisVM renumbers the rest)'],
+    ['select', 'select l3 d1', "AxisVM's selection"],
+    ['intersect', 'intersect', 'fixes overlapping-line mesh errors'],
+    ['use', 'use mat=S 235 sec=IPE 300 t=0.25', 'defaults for the following lines'],
+    ['units', 'units mm', 'length units (m by default)'],
+    ['mat', 'mat S = S 235', 'a material alias'],
+    ['sec', 'sec C = HEB 240', 'a section alias'],
+    ['arc', 'arc x,y,z x,y,z x,y,z sec=', 'an arc through three points'],
+    ['copy', 'copy l1-l4 dx=6 n=3', 'copies'],
+    ['move', 'move l1 dz=0.5', 'moves'],
+    ['mirror', 'mirror l1-l4 y=0', 'mirrors'],
+  ];
+  const KEYS = {
+    beam: ['sec=', 'mat=', 'start=hinge', 'end=hinge', 'axis=y', '@ x=', 'split=no'], column: ['sec=', 'mat=', '@ x=', 'y='],
+    truss: ['sec=', 'mat='], rib: ['sec=', 'mat='], slab: ['t=', 'mat='], wall: ['t=', 'mat='], shell: ['t=', 'mat='],
+    support: ['fixed', 'pinned', 'roller', 'xyz', 'k=', 'z=0'], release: ['start=hinge', 'end=hinge', 'both=hinge', 'both=rigid'],
+    case: ['self', 'group='], load: ['pz=', 'qz=', 'fz=', 'mx=', 'at=', 'from=', 'to=', 'dt=', 'local', 'projected'],
+    set: ['sec=', 'mat=', 'type=beam', 'type=rib', 'type=truss', 'axis='], use: ['mat=', 'sec=', 't='],
+  };
+  let lists = { cases: [], sections: [], materials: [] };
+  async function loadModelLists() {
+    try {
+      const r = await send('tool', { tool: 'ops', args: { action: 'list' } });
+      const line = (r.text || '').split(String.fromCharCode(10)).find((l) => l.trim().startsWith('{')) || '{}';
+      const m = JSON.parse(line).model || {};
+      lists = { cases: m.cases || [], sections: m.sections || [], materials: m.materials || [] };
+    } catch (e) { }
+  }
+  let sugItems = [], sugAt = -1;
+  function hideSug() { $('sug').classList.remove('on'); sugItems = []; sugAt = -1; }
+  function suggest() {
+    if (mode !== 'cmd') return hideSug();
+    const caret = t.selectionStart, before = t.value.slice(0, caret);
+    const line = before.slice(before.lastIndexOf('\n') + 1);
+    const words = line.split(/\s+/), last = words[words.length - 1], first = words[0];
+    let items = [];
+    if (words.length === 1) {
+      items = WORDS.filter((w) => w[0].startsWith(last.toLowerCase())).map((w) => ({ show: w[1], desc: w[2], put: w[0] + ' ' }));
+    } else {
+      const kv = last.match(/^(sec|mat)=(.*)$/i);
+      if (kv) {
+        const pool = kv[1].toLowerCase() === 'sec' ? lists.sections.concat(['IPE 300', 'HEB 200', 'rect 300x500', 'rhs 200x100x8', 'pipe 168x8']) : lists.materials.concat(['S 235', 'S 355', 'C30/37', 'C24', 'GL 24h']);
+        items = [...new Set(pool)].filter((v) => v.toLowerCase().startsWith(kv[2].toLowerCase())).map((v) => ({ show: kv[1] + '=' + v, desc: kv[1] === 'sec' ? 'section' : 'material', put: kv[1] + '=' + v + ' ' }));
+      } else if (first === 'load' && words.length === 2) {
+        items = lists.cases.filter((c) => c.toLowerCase().startsWith(last.toLowerCase())).map((c) => ({ show: c, desc: 'load case in this model', put: c + ' ' }));
+      } else if (KEYS[first] && last.length > 0) {
+        items = KEYS[first].filter((k) => k.startsWith(last.toLowerCase()) && k !== last).map((k) => ({ show: k, desc: first + ' option', put: k + (k.endsWith('=') ? '' : ' ') }));
+      }
+    }
+    items = items.slice(0, 7);
+    if (!items.length || (items.length === 1 && items[0].put.trim() === last)) return hideSug();
+    sugItems = items; sugAt = 0;
+    $('sug').innerHTML = '';
+    items.forEach((it, i) => {
+      const d = el('div', 'sg' + (i === 0 ? ' on' : '')); d.setAttribute('role', 'option');
+      d.appendChild(el('b', null, it.show)); d.appendChild(el('span', null, it.desc));
+      d.onmousedown = (e) => { e.preventDefault(); take(i); };
+      $('sug').appendChild(d);
+    });
+    $('sug').classList.add('on');
+  }
+  function take(i) {
+    const it = sugItems[i]; if (!it) return;
+    const caret = t.selectionStart, before = t.value.slice(0, caret), after = t.value.slice(caret);
+    const start = Math.max(before.lastIndexOf(' '), before.lastIndexOf('\n')) + 1;
+    t.value = before.slice(0, start) + it.put + after;
+    const pos = start + it.put.length; t.setSelectionRange(pos, pos); t.focus(); grow(); hideSug(); suggest();
+  }
+  function moveSug(d) {
+    if (!sugItems.length) return;
+    sugAt = (sugAt + d + sugItems.length) % sugItems.length;
+    [...$('sug').children].forEach((c, i) => c.classList.toggle('on', i === sugAt));
+  }
+
+  const grow = () => { t.style.height = 'auto'; t.style.height = Math.min(140, t.scrollHeight) + 'px'; t.style.overflowY = t.scrollHeight > 140 ? 'auto' : 'hidden'; };
+  t.addEventListener('input', () => { grow(); suggest(); });
+  t.addEventListener('blur', () => setTimeout(hideSug, 150));
   $('f').onsubmit = (e) => {
     e.preventDefault();
     const text = t.value.trim();
-    if (!text) return;
-    t.value = '';
-    if (mode === 'ai') ask(text); else tool('edit', { ops: text }, text);
+    if (!text || go.disabled) return;
+    t.value = ''; grow(); hideSug();
+    if (mode === 'llm') ask(text); else if (mode === 'cmd') tool('edit', { ops: text }, text);
   };
-  t.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); $('f').requestSubmit(); } });
-
-  window.nexiy = { send, tool, ask };          // the page's actions, for a host or a test harness
-  send('cliDetect').then((r) => {
-    const list = r.clis || [];
-    cliSel.innerHTML = list.map((c) => `<option value="${c.id}">${c.label}</option>`).join('') || '<option value="">none installed</option>';
+  t.addEventListener('keydown', (e) => {
+    if (sugItems.length) {
+      if (e.key === 'Tab') { e.preventDefault(); take(sugAt); return; }
+      if (e.key === 'ArrowDown') { e.preventDefault(); moveSug(1); return; }
+      if (e.key === 'ArrowUp') { e.preventDefault(); moveSug(-1); return; }
+      if (e.key === 'Escape') { e.preventDefault(); hideSug(); return; }
+    }
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('f').requestSubmit(); }
   });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && current) { send('cliCancel', { run: current }); pill('Stopping…', 'busy'); } });
+
+  // ---- settings view
+  function showView(v) { $('chatView').classList.toggle('on', v === 'chat'); $('setView').classList.toggle('on', v === 'set'); if (v === 'set') loadSettings(); else t.focus(); }
+  $('gear').onclick = () => showView('set');
+  $('back').onclick = () => showView('chat');
+  document.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => {
+    document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('on', x === b));
+    document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('on', p.id === 'p-' + b.dataset.tab));
+  });
+  $('guide2').onclick = (e) => { e.preventDefault(); showView('chat'); tool('query', { scope: 'docs', filter: 'shorthand' }, 'The shorthand guide'); };
+
+  function inUse() {
+    $('uMode').textContent = { cmd: 'Command', quick: 'Quick', llm: 'LLM' }[mode];
+    $('uLlm').textContent = cliLabel() || 'no CLI found';
+    $('uQuick').textContent = 'not in this build yet';
+    const v = settings.transcribe || 'off';
+    $('uVoice').textContent = v === 'off' ? 'off' : (v === 'gemini' ? 'Gemini' : 'OpenAI') + ' · ' + (settings.transcribeModel || (v === 'gemini' ? 'gemini-3.5-transcribe' : 'gpt-transcribe'));
+    $('uShort').textContent = shorthand ? 'on' : 'off';
+    $('shOn').classList.toggle('on', shorthand); $('shOff').classList.toggle('on', !shorthand);
+  }
+  function renderKeys() {
+    const box = $('keys'); box.innerHTML = '';
+    for (const p of settings.providers || []) {
+      const row = el('div', 'krow');
+      row.appendChild(el('b', null, p.label));
+      const inp = el('input'); inp.type = 'password'; inp.autocomplete = 'off';
+      const h = (settings.hints || {})[p.id]; inp.placeholder = h ? 'saved ' + h : 'paste your key';
+      row.appendChild(inp);
+      const acts = el('div', 'acts'), save = el('button', 'btn', 'Save'), del = el('button', 'btn', 'Remove');
+      save.setAttribute('aria-label', 'Save ' + p.label + ' key'); del.setAttribute('aria-label', 'Remove ' + p.label + ' key');
+      del.hidden = !h;
+      const note = el('small', null, '');
+      save.onclick = async () => {
+        const key = inp.value.trim(); inp.value = '';
+        if (!key) { note.textContent = 'paste a key first'; return; }
+        note.textContent = 'checking…';
+        const r = await send('keySet', { provider: p.id, key });
+        await loadSettings(); const n = [...$('keys').children].find((x) => x.firstChild.textContent === p.label);
+        if (n) n.querySelector('small').textContent = r.ok ? '✓ ' + r.text : r.text;
+      };
+      del.onclick = async () => { const r = await send('keyRemove', { provider: p.id }); settings.hints = r.hints; renderKeys(); };
+      acts.appendChild(save); acts.appendChild(del); row.appendChild(acts); row.appendChild(note);
+      box.appendChild(row);
+    }
+  }
+  async function loadSettings() {
+    settings = await send('settings');
+    $('cliSel').innerHTML = clis.map((c) => `<option value="${c.id}">${c.label}</option>`).join('') || '<option value="">no CLI installed</option>';
+    $('cliSel').value = cliId();
+    $('vProv').value = settings.transcribe || 'off';
+    $('vModel').value = settings.transcribeModel || '';
+    renderKeys(); inUse();
+  }
+  $('cliSel').onchange = async () => { await send('assistantSet', { cli: $('cliSel').value }); settings.cli = $('cliSel').value; inUse(); };
+  const saveVoice = async () => { await send('assistantSet', { transcribe: $('vProv').value, transcribe_model: $('vModel').value.trim() }); settings.transcribe = $('vProv').value; settings.transcribeModel = $('vModel').value.trim(); inUse(); };
+  $('vProv').onchange = saveVoice; $('vModel').onchange = saveVoice;
+  async function setShorthand(on) {
+    const r = await send('tool', { tool: 'memory', args: { action: 'save_pref', text: 'shorthand: ' + (on ? 'on' : 'off') } });
+    if (r.ok === false) return;
+    shorthand = on; inUse(); setMode(mode === 'cmd' && !on ? 'llm' : mode);
+  }
+  $('shOn').onclick = () => setShorthand(true); $('shOff').onclick = () => setShorthand(false);
+
+  // ---- voice: MediaRecorder -> base64 -> transcribe -> the text box (never sent without the person pressing Send)
+  let rec = null, chunks = [], recTimer = 0;
+  const toB64 = (blob) => new Promise((res) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.readAsDataURL(blob); });
+  $('mic').onclick = async () => {
+    if (rec) { rec.stop(); return; }
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+    catch (e) { card('No microphone: ' + e.message, { err: true }); return; }
+    chunks = [];
+    rec = new MediaRecorder(stream);
+    rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+    rec.onstop = async () => {
+      clearTimeout(recTimer); stream.getTracks().forEach((k) => k.stop());
+      const mime = rec.mimeType || 'audio/webm'; rec = null; $('mic').classList.remove('rec'); pill('Writing it down…', 'busy');
+      const audio = await toB64(new Blob(chunks, { type: mime }));
+      try {
+        const r = await send('transcribe', { audio, mime });
+        if (r.ok) { t.value = (t.value ? t.value + String.fromCharCode(10) : '') + r.text; grow(); t.focus(); }
+        else card('Voice: ' + r.text, { err: true });
+      } finally { pill('Ready'); }
+    };
+    rec.start(); $('mic').classList.add('rec'); pill('Listening…', 'busy');
+    recTimer = setTimeout(() => rec && rec.stop(), 60000);
+  };
+
+  // ---- start
+  window.nexiy = { send, tool, ask, loadSettings, setMode };          // the page's actions, for a host or a test harness
+  send('state').then((s) => document.querySelectorAll('.avatar').forEach((a) => { if (s.avatar) a.src = s.avatar; else a.style.display = 'none'; }));
+  Promise.all([send('settings'), send('cliDetect'), send('tool', { tool: 'memory', args: { action: 'list' } })]).then(([s, c, m]) => {
+    settings = s; clis = c.clis || [];
+    shorthand = !/shorthand OFF/.test((m && m.text) || '');
+    setMode(s.mode === 'llm' ? 'llm' : 'cmd');          // Quick is not in this build: never start in it
+  });
+  loadModelLists();
   t.focus();
 })();
 </script>

@@ -4,7 +4,7 @@ import os
 import re
 import time
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 APPDIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "NextraAxisVM")
 LOCALDIR = os.path.join(os.environ.get("LOCALAPPDATA") or APPDIR, "NextraAxisVM")
 ENGINE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -162,6 +162,7 @@ def dispatch(tool, args):
     r = Reply()
     a = Args(args)
     t0 = time.time()
+    conn.ACTIVE.update(tool=tool, pid=0)          # conn.get() marks the AxisVM busy (Nexiy roams) once a tool attaches
     try:
         if a.has("instance"):
             conn.bind(str(a.get("instance")))
@@ -207,6 +208,9 @@ def dispatch(tool, args):
         if conn.is_disconnect(e):
             conn.drop()
             r.line("hint: AxisVM was closed or restarted; the next call reconnects (query {scope:'instances'}).")
+    if conn.ACTIVE["pid"]:
+        conn.activity(conn.ACTIVE["pid"], False)
+    conn.ACTIVE.update(tool=None, pid=0)
     dt = time.time() - t0
     if dt > 20:
         r.line("(%.0fs)" % dt)
