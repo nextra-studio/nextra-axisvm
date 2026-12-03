@@ -214,7 +214,7 @@ namespace NextraAxisVM.Assistant
                 case "settings":
                     Reply(id, new Dictionary<string, object>
                     {
-                        { "mode", AssistantSettings.Get("mode", "cmd") },
+                        { "mode", AssistantSettings.Get("mode", "llm") },
                         { "decider", AssistantSettings.Get("decider", "") },
                         { "chat", AssistantSettings.Get("chat", "") },
                         { "cli", AssistantSettings.Get("cli", "") },

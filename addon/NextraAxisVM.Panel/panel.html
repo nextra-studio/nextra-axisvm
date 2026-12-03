@@ -334,7 +334,7 @@
 
   const $ = (id) => document.getElementById(id);
   const log = $('log'), t = $('t'), go = $('go');
-  let mode = 'cmd', running = 0, current = null, settings = {}, clis = [], shorthand = true, quick = null;
+  let mode = 'llm', running = 0, current = null, settings = {}, clis = [], shorthand = true, quick = null;
   const DECIDERS = ['openai', 'gemini', 'jev'], DNAME = { openai: 'OpenAI', gemini: 'Gemini', jev: 'Jev' };
   const hasKey = (p) => !!(settings.hints && settings.hints[p]);
   /** the decision provider Quick uses: the one chosen in the settings, else the first with a saved key */
@@ -909,7 +909,7 @@
   Promise.all([send('settings'), send('cliDetect'), send('tool', { tool: 'memory', args: { action: 'list' } })]).then(([s, c, m]) => {
     settings = s; clis = c.clis || [];
     shorthand = !/shorthand OFF/.test((m && m.text) || '');
-    setMode(s.mode === 'llm' ? 'llm' : 'cmd');          // Quick only once quick.js is there (below)
+    setMode(s.mode === 'cmd' ? 'cmd' : 'llm');          // LLM unless Command was picked; Quick only once quick.js is there (below)
     const qs = document.createElement('script'); qs.src = 'quick.js';
     qs.onload = () => {
       if (!window.NexiyQuick) return;
