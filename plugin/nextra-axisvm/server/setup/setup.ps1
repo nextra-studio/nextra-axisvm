@@ -130,8 +130,12 @@ else {
         $depsDst = Join-Path $addons "NextraAxisVM.deps"
         $panelSrc = Join-Path $deps "NextraAxisVM.Panel.dll"
         $panelDst = Join-Path $depsDst "NextraAxisVM.Panel.dll"
+        # Nexiy Quick (assistant\quick.js) is only in dev checkouts that built it; an update to it alone also copies.
+        $quickSrc = Join-Path $deps "assistant\quick.js"
+        $quickDst = Join-Path $depsDst "assistant\quick.js"
+        $quickSame = -not (Test-Path $quickSrc) -or ((Test-Path $quickDst) -and ((Get-FileHash $quickDst).Hash -eq (Get-FileHash $quickSrc).Hash))
         if ((Test-Path $deps) -and -not ((Test-Path $panelDst) -and (Test-Path (Join-Path $depsDst "WebView2Loader.dll")) -and
-                                         ((Get-FileHash $panelDst).Hash -eq (Get-FileHash $panelSrc).Hash))) {
+                                         ((Get-FileHash $panelDst).Hash -eq (Get-FileHash $panelSrc).Hash) -and $quickSame)) {
             try { New-Item -ItemType Directory -Force $depsDst | Out-Null; Copy-Item (Join-Path $deps "*") $depsDst -Recurse -Force; Say "  panel files: $depsDst" }
             catch { Say "  WARNING: could not copy $deps to $addons (Nexiy's panel needs it; run Setup.bat as administrator)" "Yellow" }
         }
