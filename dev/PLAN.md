@@ -83,5 +83,5 @@ See [REPORT_FINAL_2026-12-03.md](REPORT_FINAL_2026-12-03.md): what changed, the 
 - [x] Every API function reachable from the command line, with its own prompts
 - [x] CLI settings as in NextraRhinoGh: per CLI (Claude Code, Codex, Gemini CLI) its model, whether it is installed and
       signed in, its path and version, and a "test" button; today the panel only picks which CLI LLM mode uses
-- [ ] give info of these refactor to nextra.rhinogh as well and update or if thats better then hybrid or both consinstat style of ui and settings of connections well plz.
+- [x] give info of these refactor to nextra.rhinogh as well and update or if thats better then hybrid or both consinstat style of ui and settings of connections well plz.
 - [x] nexiy mode same as nextra.rhinogh plz caos or size or these things same and actiity.
