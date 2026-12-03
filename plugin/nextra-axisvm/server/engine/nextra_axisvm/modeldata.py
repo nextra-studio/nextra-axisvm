@@ -2,7 +2,6 @@
 view and the edit/run deltas. Ids are AxisVM's own 1-based numbers; handles: n<i> node, l<i> line, d<i> domain."""
 import math
 
-from .conn import ax
 
 LINE_TYPES = {0: "truss", 1: "beam", 2: "rib", 3: "spring", 4: "gap", 5: "edge", 6: "hole", 7: "line", 8: "nnlink", 9: "lllink"}
 SURF_TYPES = {0: "hole", 1: "membrane", 2: "membrane-strain", 3: "plate", 4: "shell"}
@@ -11,7 +10,6 @@ SURF_TYPES = {0: "hole", 1: "membrane", 2: "membrane-strain", 3: "plate", 4: "sh
 class Snapshot:
     def __init__(self, model, loads=True):
         self.model = model
-        a = ax()
         m = model
         n = m.Nodes.Count
         self.nodes = [None]
@@ -70,13 +68,8 @@ class Snapshot:
 
     @staticmethod
     def _names(coll):
-        out = [None]
-        for i in range(1, coll.Count + 1):
-            try:
-                out.append(coll.Item[i].Name)
-            except Exception:
-                out.append("?")
-        return out
+        from .comkit import names
+        return names(coll)
 
     def _chain(self, lids):
         """Ordered node loop of a domain contour (best effort; straight segments)."""
@@ -301,3 +294,14 @@ def delta(b, a, cap=12):
     if renum:
         out.append("note: AxisVM renumbers after deletes; re-query handles before reusing old ones")
     return out
+
+
+def case_id(names, v):
+    """Index of a load case or combination given by number or name (case ignored); 0 when there is none."""
+    v = str(v)
+    if v.isdigit() and int(v) < len(names):
+        return int(v)
+    for i, n in enumerate(names):
+        if n and n.lower() == v.lower():
+            return i
+    return 0

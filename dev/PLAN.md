@@ -65,3 +65,7 @@ covers the rest.
 - **Direct .3dm reading** without Rhino is not included. Rhino geometry goes through the exporter script (Rhino open, NextraRhinoGh or the Rhino script editor) or the AxisBridge plug-in.
 - **Result contour images** come from AxisVM's own window (`view {target:'axisvm'}`). Nextra's drawing shows the model, not contours.
 - AxisVM licence, modules (DXF/IFC import need the corresponding AxisVM modules) and versions: tested on **AxisVM X8 r1o** (COM type library 18.100). Other versions load their own type library through comtypes. Features that are missing there return an error.
+
+## AxisVM 27, batch operations, Nexiy in AxisVM (December 2026)
+
+See [REPORT_FINAL_2026-12-03.md](REPORT_FINAL_2026-12-03.md): what changed, the checks against hand calculations, and a measured comparison with AxisVM's own AI agent.

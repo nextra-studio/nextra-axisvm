@@ -72,7 +72,7 @@ def run(a, r):
             fy = lambda rr: lw[3] - (lw[3] - lw[1]) * rr / 8.0
             window = (fx(c0), fy(r1 + 1), fx(c1 + 1), fy(r0))
         else:
-            from .query import select
+            from .filters import select
             N, L, D = select(snap, focus, s.model)
             if not (N or L or D):
                 raise NxError("focus '%s' selects nothing" % focus)
@@ -295,14 +295,14 @@ def _heat(t):
 
 def result_overlay(a, s, snap):
     """Deformed shape or line force colouring for one case/combo."""
-    from .query import _case_id
+    from .modeldata import case_id
     A = conn.ax()
     m = s.model
     case, combo = a.str("case"), a.str("combo")
     if case:
-        cid, by, label = _case_id(snap.cases, case), "LoadCaseId", "case " + case
+        cid, by, label = case_id(snap.cases, case), "LoadCaseId", "case " + case
     else:
-        cid, by, label = _case_id(snap.combos, combo), "LoadCombinationId", "combo " + combo
+        cid, by, label = case_id(snap.combos, combo), "LoadCombinationId", "combo " + combo
     if not cid:
         raise NxError("unknown %s" % label)
     what = (a.str("result") or "deformed").lower()

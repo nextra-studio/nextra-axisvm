@@ -25,11 +25,12 @@ The session binds to one AxisVM. With several open, call `query {scope:'instance
 1. `memory {action:'list'}` returns the user's preferences, workflows, learned rules and scripts. **Follow them; they override this skill.** If a workflow's `when:` matches the request, read it: `query {scope:'docs', filter:'workflows/<name>'}`.
 2. Look before you edit. `query {}` (summary) is cheap. Use `view` when position or shape matters.
 3. When the user states a lasting preference (design code, sections, naming, report style), save it: `memory {action:'save_pref', text:'key: value'}`. After a reusable procedure succeeds, `save_workflow`.
+4. **Project facts go in the project note, not the preferences:** codes, consequence class, materials, loads chosen, decisions and open questions of THIS model: `memory {action:'save_project', section:'Decisions', text:'…'}`. `memory list` shows the note of the open model; it follows the model on save-as.
 
 ## Priority (always)
-1. **Model changes → `edit {ops}` shorthand** (`shorthand.md`). It handles element definition, catalog sections and materials, supports, loads, combinations, delete/set/select. Repeats with `@ x=0:6:24 y=0,5` keep it short.
+1. **Model changes → `edit {ops}` shorthand** (`shorthand.md`, its "Use it / don't" list says what it covers). It handles members, surfaces, catalog sections and materials, local axes, supports, releases, loads (also partial, trapezoidal, point-on-member, temperature), load groups and automatic combinations, delete/set/select. **Batch:** put the whole model in one call (one undo step); repeats with `@ x=0:6:24 y=0,5` keep it short. `memory list` says whether the user turned the shorthand off (`shorthand: off`): then use `run`.
 2. **A library script fits → `run {lib:'name', args}`** (`query {scope:'library'}`).
-3. **Otherwise → `run` Python** with `model`, `ax`, `kit`, `pyax`, `h()`, `q()`. Fix errors with `patch:[{find,replace}]`, never a full resend. Unsure of a call? `query {scope:'api', filter:'line load'}` → `filter:'IAxisVMLoads.AddBeamDistributed'` (exact signature and record fields of the installed AxisVM). Cheat sheet: `api/axisvm-com.md`.
+3. **Otherwise → `run` Python** with `model`, `ax`, `kit`, `pyax`, `h()`, `q()`. Fix errors with `patch:[{find,replace}]`, never a full resend. The whole API by area (UI, documentation, geometry, elements, supports, loads, analysis, results, design) with what Nextra already covers: `query {scope:'api', filter:'families'}`, then `filter:'family:design'`. Unsure of a call? `query {scope:'api', filter:'line load'}` → `filter:'IAxisVMLoads.AddBeamDistributed'` (exact signature and record fields of the installed AxisVM). Cheat sheet: `api/axisvm-com.md`.
 
 ## Handles and pictures
 - `n5` node, `l12` line (beam/rib/truss/plain), `d3` domain (plate/shell/membrane). These are AxisVM's own numbers, as shown in AxisVM. **AxisVM renumbers after deletes and after meshing splits lines**, so re-query before reusing old handles.
@@ -41,8 +42,8 @@ The session binds to one AxisVM. With several open, call `query {scope:'instance
 Loads: `query {scope:'loads'}` and `filter:'case:G'`. Catalog: `query {scope:'catalog', filter:'HEB 2*'}` or `'material C30*'` (the first call builds an index, ~45 s once).
 
 ## Analysis and results
-`edit {analyze:'linear'}` meshes unmeshed domains first (auto size; `mesh_size` overrides). Then `query {scope:'results', combo:'ULS'}` gives max displacements, reaction sum per support, member force extremes, and surface force extremes. `kind:'reactions'|'forces'|'displacements'|'surface'` lists per element (with `filter`). Check equilibrium: the reaction sum should match the applied loads. Mention it when it does not.
-Nonlinear, vibration and buckling analyses and design checks go through `run` (see `api/axisvm-com.md`).
+`edit {analyze:'linear'}` meshes unmeshed domains first (auto size; `mesh_size` overrides). Then `query {scope:'results', combo:'ULS'}` gives max displacements, reaction sum per support, member force extremes, and surface force extremes. `kind:'reactions'|'forces'|'displacements'|'surface'` lists per element (with `filter`). Envelopes: `combo:'envelope:uls'` (or `envelope:sls`) gives max/min with the governing combination, surfaces included; `kind:'list'` per element. Steel/timber utilisation: make design members (`design steel l1-l4`, see shorthand-more), analyse, then `kind:'design'`. Check equilibrium: the reaction sum should match the applied loads. Mention it when it does not.
+Vibration and buckling: `edit {analyze:'vibration', analysis_case:'G', modes:6}` (masses from that case's loads; frequencies in the reply) and `edit {analyze:'buckling', analysis_case:'P'}` (critical load factors). Nonlinear analysis and RC design go through `run` (`query {scope:'api', filter:'family:design'}`).
 
 ## Every edit returns
 `ok|partial|FAILED: n/m lines applied`, per-line results, `model delta` (`+` added, `~` changed, `-` removed), `checkpoint cN`. On partial, resend **only** the failed lines. `undo {checkpoint:'cN'}` reverts through AxisVM's own undo (also Ctrl+Z in AxisVM). If the user edited in AxisVM meanwhile, undo refuses; ask before `force:true`.
@@ -59,5 +60,6 @@ Nonlinear, vibration and buckling analyses and design checks go through `run` (s
 
 ## Docs (read only what you need: `query {scope:'docs', filter:'<name>'}`)
 - `shorthand.md`: edit grammar and examples. Read it before the first edit of a session.
+- `shorthand-more.md`: load groups and automatic combinations, member load positions, local axes, and where to go for what the shorthand does not cover.
 - `workflows.md`: recipes for a new model, checking an existing model, Rhino/DXF import, analysis and results, scripting.
 - `api/axisvm-com.md`: COM / PyAxisVM cheat sheet (ids, out-params, records, error codes).

@@ -7,6 +7,7 @@ plugin/nextra-axisvm/                one folder = MCP server + skill, for Claude
   server/engine/                                Python worker (PyAxisVM)
   server/setup/                                 setup.ps1 + pinned requirements (the bridge runs it on first use)
   server/addon/bin/NextraAxisVM.dll             AxisVM add-on (setup copies it into AxisVM's AddOns folder)
+  server/addon/bin/NextraAxisVM.deps/          WebView2 for Nexiy's panel (setup copies it next to the add-on)
   skills/nextra-axisvm/                         the skill
 dist/  nextra-axisvm-plugin.zip · nextra-axisvm-gpt-plugin.zip · nextra-axisvm-agent-kit.zip · nextra-axisvm-<ver>.mcpb
        nextra-axisvm-skill.zip · NextraAxisVM-Setup.zip (Setup.bat for users who prefer to install the environment first)
@@ -51,13 +52,19 @@ def zipdir(src, out, prefix=""):
     return out
 
 
+def addon_into(bin_dir):
+    """The add-on DLL and its WebView2 files (NextraAxisVM.deps: Nexiy's panel), as setup installs them."""
+    os.makedirs(bin_dir, exist_ok=True)
+    shutil.copy(os.path.join(repo, "addon", "bin", "NextraAxisVM.dll"), os.path.join(bin_dir, "NextraAxisVM.dll"))
+    shutil.copytree(os.path.join(repo, "addon", "bin", "NextraAxisVM.deps"), os.path.join(bin_dir, "NextraAxisVM.deps"), dirs_exist_ok=True)
+
+
 def server_into(dst):
     """bridge + engine + setup + add-on DLL: everything the MCP server needs."""
     shutil.copytree(os.path.join(repo, "bridge", "server"), dst, dirs_exist_ok=True, ignore=IGNORE)
     shutil.copytree(os.path.join(repo, "engine"), os.path.join(dst, "engine"), dirs_exist_ok=True, ignore=IGNORE)
     shutil.copytree(os.path.join(repo, "setup"), os.path.join(dst, "setup"), dirs_exist_ok=True, ignore=IGNORE)
-    os.makedirs(os.path.join(dst, "addon", "bin"), exist_ok=True)
-    shutil.copy(os.path.join(repo, "addon", "bin", "NextraAxisVM.dll"), os.path.join(dst, "addon", "bin", "NextraAxisVM.dll"))
+    addon_into(os.path.join(dst, "addon", "bin"))
 
 
 # ---------------------------------------------------------------- plugin folder
@@ -117,8 +124,7 @@ shutil.rmtree(os.path.join(dist, "_setup"), ignore_errors=True)
 os.makedirs(setup_stage, exist_ok=True)
 shutil.copy(os.path.join(repo, "Setup.bat"), setup_stage)
 shutil.copytree(os.path.join(repo, "setup"), os.path.join(setup_stage, "setup"), ignore=IGNORE, dirs_exist_ok=True)
-os.makedirs(os.path.join(setup_stage, "addon", "bin"), exist_ok=True)
-shutil.copy(os.path.join(repo, "addon", "bin", "NextraAxisVM.dll"), os.path.join(setup_stage, "addon", "bin"))
+addon_into(os.path.join(setup_stage, "addon", "bin"))
 zipdir(os.path.join(dist, "_setup"), os.path.join(dist, "NextraAxisVM-Setup.zip"))
 shutil.rmtree(os.path.join(dist, "_setup"), ignore_errors=True)
 
@@ -135,8 +141,7 @@ for rel in (".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json
     shutil.copy(os.path.join(repo, rel), os.path.join(kit, rel))
 shutil.copy(os.path.join(repo, "Setup.bat"), kit)
 shutil.copytree(os.path.join(repo, "setup"), os.path.join(kit, "setup"), dirs_exist_ok=True, ignore=IGNORE)
-os.makedirs(os.path.join(kit, "addon", "bin"), exist_ok=True)
-shutil.copy(os.path.join(repo, "addon", "bin", "NextraAxisVM.dll"), os.path.join(kit, "addon", "bin"))
+addon_into(os.path.join(kit, "addon", "bin"))
 write(os.path.join(kit, ".mcp.json"), json.dumps({"mcpServers": {name: {"command": "node", "args": ["server/index.js"], "env": {"NEXTRA_MODE": "full"}}}}, indent=2) + "\n")
 write(os.path.join(kit, ".codex", "config.toml"), '[mcp_servers.%s]\ncommand = "node"\nargs = ["server/index.js"]\ntool_timeout_sec = 1200\n\n[mcp_servers.%s.env]\nNEXTRA_MODE = "full"\n' % (name, name))
 write(os.path.join(kit, "AGENTS.md"), """# NextraAxisVM for AxisVM (agent kit %s)

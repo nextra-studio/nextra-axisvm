@@ -13,6 +13,7 @@ RIGID = 1e10          # kN/m or kNm/rad: AxisVM's usual "rigid" support stiffnes
 
 
 def code(r):
+    """The AxisVM return code of a COM call: the last element of a tuple/list result, or the result itself."""
     return r[-1] if isinstance(r, (tuple, list)) else r
 
 
@@ -140,13 +141,23 @@ def line_between(model, n1, n2):
 
 
 # ------------------------------------------------------------------ materials / sections
-def _names(coll):
-    out = {}
+def names(coll):
+    """[None, name1, name2, …] of an AxisVM collection (materials, sections): index = AxisVM id; '?' if unreadable."""
+    out = [None]
     for i in range(1, coll.Count + 1):
         try:
-            out[coll.Item[i].Name] = i
+            out.append(coll.Item[i].Name)
         except Exception:
-            pass
+            out.append("?")
+    return out
+
+
+def _names(coll):
+    """name -> id (the first id of a name)."""
+    out = {}
+    for i, n in enumerate(names(coll)):
+        if i and n != "?" and n not in out:
+            out[n] = i
     return out
 
 
@@ -324,14 +335,149 @@ def releases(model, lid, start=None, end=None):
 
 
 # ------------------------------------------------------------------ loads
-def load_case(model, name, create=True):
+def load_case(model, name, create=True, group=0):
+    """The case id (created if missing). group: a load group id for a NEW case (AddWithGroup, as the Rhino import)."""
     lc = model.LoadCases
     for i in range(1, lc.Count + 1):
         if lc.Name[i] == name:
             return i, False
     if not create:
         raise NxError("load case '%s' does not exist" % name)
+    if group:
+        return check(lc.AddWithGroup(name, ax().lctStandard, group), "load case %s in its group" % name), True
     return check(lc.Add(name, ax().lctStandard), "load case " + name), True
+
+
+# ------------------------------------------------------------------ load groups (as the Rhino import: CatalogResolver.LoadGroup)
+GROUP_TYPES = {"permanent": "lgtPermanent", "incidental": "lgtIncidental", "variable": "lgtIncidental",
+               "exceptional": "lgtExceptional", "accidental": "lgtExceptional", "seismic": "lgtSeismic"}
+GROUP_FACTORS = {"psi0": "Psi0", "psi1": "Psi1", "psi2": "Psi2", "gamma": "GammaSup", "gamma_inf": "GammaInf"}
+
+
+def load_group_id(model, name):
+    g = model.LoadGroups
+    for i in range(1, g.Count + 1):
+        if g.Item[i].Name.lower() == name.lower():
+            return i
+    raise NxError("load group '%s' does not exist" % name, "create it first: group %s incidental psi0=0.7 …" % name)
+
+
+def load_group(model, name, typ, exclusive=False, factors=None):
+    """(id, new). Wind and snow are 'incidental' here: their own group types need AxisVM's load generators."""
+    a = ax()
+    try:
+        gid, new = load_group_id(model, name), False
+    except NxError:
+        gid = check(model.LoadGroups.Add(name, getattr(a, GROUP_TYPES[typ]), a.lbFalse,
+                                         a.gctExclusive if exclusive else a.gctAdditive), "load group " + name)
+        new = True
+    g = model.LoadGroups.Item[gid]
+    for key, v in (factors or {}).items():
+        setattr(g, GROUP_FACTORS[key], float(v))
+    return gid, new
+
+
+AUTO_COMBO = {"uls": "ctULS1", "sls": "ctSLS1", "freq": "ctSLS2", "quasi": "ctSLS3", "uls_ab": "ctULSab"}
+
+
+def auto_combinations(model, kinds):
+    """AxisVM's own combination generator over the load groups (the model's design code). Returns the number made."""
+    a = ax()
+    mask = 0
+    for kname in kinds:
+        mask |= 1 << (int(getattr(a, AUTO_COMBO[kname])) - 1)     # bit = type - 1 (probed on X8 2026-12-03: 1 SLS char, 2 freq, 4 quasi, 8 ULS, 128 ULS 6.10a/b)
+    before = model.LoadCombinations.Count
+    p = rec("RLoadCombinationGenParameters", ConsiderImperfections=a.lbFalse, OverwriteGeneratedCombos=a.lbTrue,
+            OverWriteDuplComboSameType=a.lbTrue)
+    res = model.LoadCombinations.GenerateAutoCombinations(mask, a.lbFalse, p)
+    c = code(res)
+    if isinstance(c, int) and c < 0:
+        raise NxError("AxisVM could not generate combinations (%s)" % c,
+                      "put the cases in load groups first (group …, case X group=…)")
+    return model.LoadCombinations.Count - before
+
+
+# ------------------------------------------------------------------ member local axes (as the Rhino import: Ax_LocalAxis)
+def parse_axis(spec):
+    """'x' | 'y' | 'z' | '-z' | 'vx,vy,vz' -> a direction for the member's local z reference."""
+    t = str(spec).strip().lower()
+    sign = -1.0 if t.startswith("-") else 1.0
+    t = t.lstrip("+-")
+    if t in ("x", "y", "z"):
+        return tuple(sign * (1.0 if c == t else 0.0) for c in "xyz")
+    try:
+        v = [float(x) for x in re.split(r"[,\s]+", str(spec).strip()) if x]
+    except ValueError:
+        v = []
+    if len(v) != 3 or not any(abs(x) > 1e-12 for x in v):
+        raise NxError("axis=%s: x | y | z | -z | vx,vy,vz (the member's local z points this way)" % spec)
+    return tuple(v)
+
+
+_REFS = {}     # (model id, direction) -> reference id made in this session: one reference per direction
+
+
+def check_axis(model, lid, d):
+    """The local z reference must not be parallel to the member (local x), or AxisVM's local axes are undefined."""
+    data = model.Lines.BulkGetLineData([lid])[0][0]
+    p1 = model.Nodes.BulkGetCoord([data.NodeId1])[0][0]
+    p2 = model.Nodes.BulkGetCoord([data.NodeId2])[0][0]
+    x = (p2.x - p1.x, p2.y - p1.y, p2.z - p1.z)
+    c = (x[1] * d[2] - x[2] * d[1], x[2] * d[0] - x[0] * d[2], x[0] * d[1] - x[1] * d[0])
+    lx = sum(v * v for v in x) ** 0.5
+    ld = sum(v * v for v in d) ** 0.5
+    if lx and ld and sum(v * v for v in c) ** 0.5 < 1e-3 * lx * ld:
+        raise NxError("axis=%s is along l%d itself: the local z must point across the member" %
+                      (",".join("%g" % v for v in d), lid),
+                      "vertical columns: axis=x or axis=y · horizontal beams: axis=z (default) or axis=y")
+
+
+def reference_vector(model, d):
+    """A reference vector, one per direction per session (as AxisVMHelper.CreateReferenceVector)."""
+    key = (id(model), tuple(round(float(v), 9) for v in d), model.References.Count)
+    if key in _REFS:
+        return _REFS[key]
+    a = ax()
+    r = a.RReference()
+    r.ReferenceType = a.rtVector
+    rv = r.ReferenceData.Vector
+    rv.P1 = rec("RPoint3d", x=0.0, y=0.0, z=0.0)
+    rv.P2 = rec("RPoint3d", x=float(d[0]), y=float(d[1]), z=float(d[2]))
+    data = r.ReferenceData
+    data.Vector = rv
+    r.ReferenceData = data
+    rid = check(model.References.Add(r), "reference vector")
+    _REFS[(id(model), tuple(round(float(v), 9) for v in d), model.References.Count)] = rid
+    return rid
+
+
+def local_start(model, lid):
+    """The node where the member's local x starts: positions along it (at= from= to=) are measured from here. AxisVM
+    stores the line as NodeId1 < NodeId2 order-free data plus LocalXOrientation (ij: from NodeId1, ji: from NodeId2);
+    a beam drawn from a newer node to an older one starts at NodeId2 (verified 2026-12-03)."""
+    a = ax()
+    att = model.Lines.BulkGetAttr_V161([lid])[0][0]
+    d = model.Lines.BulkGetLineData([lid])[0][0]
+    return d.NodeId2 if att.LocalXOrientation == a.mlxo_ji else d.NodeId1
+
+
+# ------------------------------------------------------------------ member loads (as the Rhino import: AddMemberDistLoad)
+def beam_point(model, case, lid, F, pos, local=False):
+    """Point force/moment ON a beam or rib at distance pos [m] from its start node."""
+    a = ax()
+    rib = model.Lines.Item[lid].LineType == a.ltRib
+    r = rec("RLoadRibConcentrated" if rib else "RLoadBeamConcentrated", LoadCaseId=case, LineId=lid,
+            Fgx=F[0], Fgy=F[1], Fgz=F[2], Mgx=F[3], Mgy=F[4], Mgz=F[5], Position=float(pos),
+            SystemGLR=a.sysLocal if local else a.sysGlobal)
+    fn = model.Loads.AddRibConcentrated if rib else model.Loads.AddBeamConcentrated
+    return check(fn(r), "point load on l%d" % lid)
+
+
+def beam_thermal(model, case, lid, dt):
+    """Uniform temperature change dt [°C] of a beam/rib/truss (no gradient)."""
+    a = ax()
+    r = rec("RLoadBeamThermal", LoadCaseId=case, LineId=lid, Tref=0.0, Ttop=float(dt), Tbot=float(dt), Axis=a.aZ)
+    return check(model.Loads.AddBeamThermal(r), "temperature load on l%d" % lid)
 
 
 def nodal_force(model, case, node, F):
@@ -339,16 +485,20 @@ def nodal_force(model, case, node, F):
     return check(model.Loads.AddNodalForce(r), "nodal load on n%d" % node)
 
 
-def beam_load(model, case, lid, q, local=False, projected=False):
-    """Uniform distributed load on a beam/rib [kN/m] over the whole length; q = (qx, qy, qz).
-    projected: q per m of the length projected perpendicular to the load (e.g. snow on a rafter)."""
+def beam_load(model, case, lid, q, local=False, projected=False, p1=None, p2=None, q2=None):
+    """Distributed load on a beam/rib [kN/m]; q = (qx, qy, qz) at p1, q2 at p2 (default: q, uniform).
+    p1/p2: distances from the start node in m (default the whole length). projected: q per m of the length projected
+    perpendicular to the load (e.g. snow on a rafter)."""
     a = ax()
     ln = model.Lines.Item[lid]
     rib = ln.LineType == a.ltRib
-    # Position1/2 are absolute distances from the start node in m (not ratios): load the whole length
-    vals = dict(LoadCaseId=case, LineId=lid, qx1=q[0], qy1=q[1], qz1=q[2], qx2=q[0], qy2=q[1], qz2=q[2],
-                SystemGLR=a.sysLocal if local else a.sysGlobal, Position1=0.0, Position2=float(ln.Length),
-                DistributionType=a.brdtProjected if projected else a.brdtLength, Trapezoid=a.lbFalse)
+    q2 = q if q2 is None else q2
+    trap = any(abs(x - y) > 1e-12 for x, y in zip(q, q2))
+    # Position1/2 are absolute distances from the start node in m (not ratios)
+    vals = dict(LoadCaseId=case, LineId=lid, qx1=q[0], qy1=q[1], qz1=q[2], qx2=q2[0], qy2=q2[1], qz2=q2[2],
+                SystemGLR=a.sysLocal if local else a.sysGlobal, Position1=float(p1 or 0.0),
+                Position2=float(ln.Length if p2 is None else p2),
+                DistributionType=a.brdtProjected if projected else a.brdtLength, Trapezoid=a.lbTrue if trap else a.lbFalse)
     r = getattr(a, "RLoadRibDistributed" if rib else "RLoadBeamDistributed")()
     names = {f[0] for f in r._fields_}
     for f, v in vals.items():
@@ -364,6 +514,35 @@ def area_load(model, case, did, q, local=False, projected=False):
             SystemGLR=a.sysLocal if local else a.sysGlobal,
             DistributionType=a.sddtProjected if projected else a.sddtSurface)
     return check(model.Loads.AddDomainConstant(r), "area load on d%d" % did)
+
+
+def load_panel(model, lids):
+    """Two-way load panel on a closed loop of lines (it carries area loads to the members along its edges; no
+    stiffness of its own). Returns the panel id. Verified on AxisVM 27: 5 kN/m2 on a 6 x 4 m panel = 120 kN."""
+    r = model.LoadPanels.AddFromLineIDs(list(lids))
+    return check(r[-1] if isinstance(r, (list, tuple)) else r, "load panel on %s" % " ".join("l%d" % i for i in lids))
+
+
+def panel_load(model, case, pid, q, local=False, projected=False):
+    """Uniform area load on a load panel: one AddLoadPanelLinear per non-zero component (a constant distribution
+    only uses P1 in the Component direction), as the Rhino import does."""
+    a = ax()
+    dist = a.dtLocal if local else a.dtProjected if projected else a.dtGlobal
+    n = 0
+    for comp, v in zip((a.aX, a.aY, a.aZ), q):
+        if abs(v) < 1e-12:
+            continue
+        r = rec("RLoadPanelLinear", LoadCaseId=case, LoadPanelId=pid, DistributionType=dist,
+                LoadDistributionType=a.ldtConst, Component=comp, P1=v, P2=v, P3=v)
+        check(model.Loads.AddLoadPanelLinear(r), "load on load panel p%d" % pid)
+        n += 1
+    return n
+
+
+def rigid_body(model, lids):
+    """The lines become one rigid body (their nodes move together, rotations included). Verified on AxisVM 27: two
+    3 m fixed HEB 200 columns tied at the top share 10 kN as 5 + 5 kN, base M = 5 x 3 / 2 = 7.5 kNm."""
+    return check(model.RigidBodies.Add(list(lids)), "rigid body on %s" % " ".join("l%d" % i for i in lids))
 
 
 def self_weight(model, case, lines=None, domains=None):
@@ -394,3 +573,164 @@ def combination(model, name, factors, case_ids, kind="other"):
     t = getattr(a, COMBO.get(kind.lower(), "ctOther"))
     return check(model.LoadCombinations.Add(name, t, [float(f) for f in factors], [int(c) for c in case_ids]),
                  "combination " + name)
+
+
+# ------------------------------------------------------------------ design members (steel EC3 / timber EC5 checks)
+def _newest(obj, names):
+    for n in names:
+        if hasattr(obj, n):
+            return n
+    raise NxError("this AxisVM has none of %s" % ", ".join(names))
+
+
+def steel_design(model, lids, ky=1.0, kz=1.0, braced=False):
+    """One steel design member per line (EN 1993: cross-section, flexural and lateral-torsional buckling; buckling lengths
+    ky*L, kz*L; braced=True checks the cross-section only). Verified 2026-12-03: IPE 300 S 235, L 6 m, 10 kN/m, braced
+    -> 0.3047 = 45 / (Wpl fy = 147.7 kNm); pinned HEB 200 S 235, 4 m, 500 kN, buckling -> 0.428 (curve c about z, chi
+    0.6365, Nb,Rd 1168 kN). fse (meaning not documented) is set to 1: 2 gave the same results in both checks.
+    Returns the design member ids."""
+    a = ax()
+    SD = model.SteelDesignMembers
+    name = _newest(SD, ("Add_V181",))
+    p = getattr(a, "RSteelDesignParameters_V181")()
+    e = p.EC_SIA_ITA
+    e.Ky, e.Kz, e.Kw = float(ky), float(kz), 1.0
+    e.C1, e.C2, e.C3, e.kt, e.akr, e.Eta, e.fse = 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0
+    e.McrMethod = a.mcrmAuto
+    e.ConsiderN = a.lbTrue
+    on = a.lbFalse if braced else a.lbTrue
+    e.YBraced = e.ZBraced = a.lbTrue if braced else a.lbFalse
+    e.FlexuralBuckling = e.LateralTorsionalBuckling = on
+    e.WebShearBuckling = a.lbTrue
+    p.EC_SIA_ITA = e
+    out = []
+    for lid in lids:
+        out.append(check(getattr(SD, name)(p, [lid]), "steel design member on l%d" % lid))
+    return out
+
+
+def timber_design(model, lids, ky=1.0, kz=1.0, braced=False):
+    """One timber design member per line (EN 1995: bending, axial, shear, buckling, lateral-torsional buckling;
+    braced=True checks the cross-section only). Returns the design member ids."""
+    a = ax()
+    TD = model.TimberDesignMembers
+    name = _newest(TD, ("Add_V173", "Add_V172", "Add_V171"))
+    p = getattr(a, "RTimberDesignParameters_" + name[4:])()
+    e = p.EC
+    e.Ky, e.Kz, e.Klt = float(ky), float(kz), 1.0
+    e.LoadPosition = a.lptUpper
+    e.Grain = a.tgTopEdge
+    on = a.lbFalse if braced else a.lbTrue
+    e.Buckling = e.LTB = on
+    p.EC = e
+    p.BreakAtElements = a.lbFalse
+    out = []
+    for lid in lids:
+        e.CrossSectionIndex = int(model.Lines.BulkGetAttr_V161([lid])[0][0].StartCrossSectionIndex)
+        p.EC = e
+        out.append(check(getattr(TD, name)(p, [lid]), "timber design member on l%d" % lid))
+    return out
+
+
+# ------------------------------------------------------------------ arcs (as the Rhino import: centre, normal, sweep)
+def _sub(a, b):
+    return [x - y for x, y in zip(a, b)]
+
+
+def _cross(a, b):
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+
+
+def _dot(a, b):
+    return sum(x * y for x, y in zip(a, b))
+
+
+def arc_data(s, m, e):
+    """Centre, unit normal and sweep [rad] of the circle arc from s through m to e; None if the points are collinear."""
+    ab, ac = _sub(m, s), _sub(e, s)
+    n = _cross(ab, ac)
+    n2 = _dot(n, n)
+    if n2 < 1e-18:
+        return None
+    t1, t2 = _cross(n, ab), _cross(ac, n)
+    ac2, ab2 = _dot(ac, ac), _dot(ab, ab)
+    c = [s[i] + (ac2 * t1[i] + ab2 * t2[i]) / (2 * n2) for i in range(3)]
+    turn = _cross(_sub(m, s), _sub(e, m))
+    ln = _dot(turn, turn) ** 0.5
+    if ln < 1e-12:
+        return None
+    nv = [x / ln for x in turn]
+    u, v = _sub(s, c), _sub(e, c)
+    sweep = math.atan2(_dot(_cross(u, v), nv), _dot(u, v))
+    if sweep <= 0:
+        sweep += 2 * math.pi
+    return c, nv, sweep
+
+
+def _arc_geom(c, n, sweep):
+    a = ax()
+    g = a.RLineGeomData()
+    ca = a.RCircleArcGeomData()
+    ca.Center = rec("RPoint3d", x=c[0], y=c[1], z=c[2])
+    ca.NormalVector = rec("RPoint3d", x=n[0], y=n[1], z=n[2])
+    ca.Alfa = float(sweep)
+    g.CircleArc = ca
+    return g
+
+
+def on_line(model, lid, p, tol=1e-3):
+    """Does the point p lie on line lid? (Lines.PointOnLine: the line's id when it does, 0 when not; verified 2026-12-03
+    on an arc for its top, a quarter point and points off it.)"""
+    r = model.Lines.PointOnLine([lid], rec("RPoint3d", x=p[0], y=p[1], z=p[2]), max(tol, 1e-4))
+    return code(r) == lid
+
+
+def _rotate(u, n, t):
+    """u rotated about the unit axis n by t rad (Rodrigues)."""
+    c_, s_ = math.cos(t), math.sin(t)
+    k = _dot(n, u) * (1 - c_)
+    w = _cross(n, u)
+    return [u[i] * c_ + w[i] * s_ + n[i] * k for i in range(3)]
+
+
+def line_mid(model, lid):
+    """A point halfway along a straight line or circle arc (arcs: from AxisVM's stored centre, normal and sweep,
+    checked with PointOnLine; GetMidPoint is for mid-side nodes only and fails on plain arcs)."""
+    ln = model.Lines.Item[lid]
+    P = model.Nodes.BulkGetCoord([ln.StartNode, ln.EndNode])[0]
+    s, e = (P[0].x, P[0].y, P[0].z), (P[1].x, P[1].y, P[1].z)
+    if ln.GeomType != ax().lgtCircleArc:
+        return tuple((x + y) / 2 for x, y in zip(s, e))
+    g = ln.GetGeomData(ax().RLineGeomData())
+    g = (g[0] if isinstance(g, (tuple, list)) else g).CircleArc
+    c = (g.Center.x, g.Center.y, g.Center.z)
+    n = [g.NormalVector.x, g.NormalVector.y, g.NormalVector.z]
+    nl = _dot(n, n) ** 0.5 or 1.0
+    n = [x / nl for x in n]
+    for start in (s, e):
+        for sign in (1, -1):
+            p = [c[i] + v for i, v in enumerate(_rotate(_sub(start, c), n, sign * g.Alfa / 2))]
+            if on_line(model, lid, p):
+                return tuple(p)
+    raise NxError("l%d: cannot find a point on this arc" % lid)
+
+
+def arc(model, n1, n2, s, m, e, tol=1e-3):
+    """A true circle-arc line n1 -> n2 through the point m (all in m). AxisVM's sign convention is checked with
+    PointOnLine and flipped when needed (as AxisModelBuilder.ArcLineFor). Returns the line id."""
+    d = arc_data(s, m, e)
+    if d is None:
+        raise NxError("arc: the three points are on one straight line", "arc start mid end: mid is a point ON the arc between them")
+    c, nv, sweep = d
+    a = ax()
+    lid = check(model.Lines.Add(n1, n2, a.lgtCircleArc, _arc_geom(c, nv, sweep)), "arc n%d-n%d" % (n1, n2))
+    lid = lid[-1] if isinstance(lid, tuple) else lid
+    if on_line(model, lid, m, tol):
+        return lid
+    for nn in (nv, [-x for x in nv]):
+        for sw in (sweep, -sweep):
+            model.Lines.Item[lid].SetGeomData(_arc_geom(c, nn, sw))
+            if on_line(model, lid, m, tol):
+                return lid
+    model.Lines.Delete(lid)
+    raise NxError("arc n%d-n%d: AxisVM's arc does not pass through the given point; nothing kept" % (n1, n2))

@@ -121,9 +121,20 @@ if ($SkipAddon) { Say "  skipped (-SkipAddon)" }
 elseif (-not $dll) { Say "  WARNING: NextraAxisVM.dll not found next to this setup" "Yellow"; $addonOk = $false }
 elseif ($targets.Count -eq 0) { Say "  WARNING: no AxisVM installation found. Install AxisVM, then run Setup again." "Yellow"; $addonOk = $false }
 else {
+    # Nexiy's panel (NextraAxisVM.Panel.dll) and WebView2 in a subfolder next to the add-on (not in AddOns itself:
+    # AxisVM's add-on finder reads every DLL there). Copied when the panel DLL differs, so updates reach it.
+    $deps = Join-Path (Split-Path -Parent $dll) "NextraAxisVM.deps"
     foreach ($t in $targets) {
         $addons = Join-Path $t "AddOns"
         $dst = Join-Path $addons "NextraAxisVM.dll"
+        $depsDst = Join-Path $addons "NextraAxisVM.deps"
+        $panelSrc = Join-Path $deps "NextraAxisVM.Panel.dll"
+        $panelDst = Join-Path $depsDst "NextraAxisVM.Panel.dll"
+        if ((Test-Path $deps) -and -not ((Test-Path $panelDst) -and (Test-Path (Join-Path $depsDst "WebView2Loader.dll")) -and
+                                         ((Get-FileHash $panelDst).Hash -eq (Get-FileHash $panelSrc).Hash))) {
+            try { New-Item -ItemType Directory -Force $depsDst | Out-Null; Copy-Item (Join-Path $deps "*") $depsDst -Recurse -Force; Say "  panel files: $depsDst" }
+            catch { Say "  WARNING: could not copy $deps to $addons (Nexiy's panel needs it; run Setup.bat as administrator)" "Yellow" }
+        }
         if ((Test-Path $dst) -and ((Get-FileHash $dst).Hash -eq (Get-FileHash $dll).Hash)) { Say "  up to date: $dst"; continue }
         try {
             New-Item -ItemType Directory -Force -Path $addons | Out-Null
@@ -132,7 +143,7 @@ else {
         } catch [System.UnauthorizedAccessException] {
             if ($Quiet) { Say "  WARNING: no write access to $addons. Run Setup.bat once (it asks for administrator rights)." "Yellow"; $addonOk = $false; continue }
             Say "  asking for administrator rights to write $addons ..."
-            $p = Start-Process powershell -Verb RunAs -Wait -PassThru -ArgumentList "-NoProfile -Command Copy-Item -LiteralPath '$dll' -Destination '$dst' -Force"
+            $p = Start-Process powershell -Verb RunAs -Wait -PassThru -ArgumentList "-NoProfile -Command Copy-Item -LiteralPath '$dll' -Destination '$dst' -Force; if (Test-Path '$deps') { Copy-Item -LiteralPath '$deps' -Destination '$addons' -Recurse -Force }"
             if ($p.ExitCode -eq 0 -and (Test-Path $dst)) { Say "  installed: $dst" "Green"; $needRestart = $true } else { Say "  WARNING: copy failed" "Yellow"; $addonOk = $false }
         } catch {
             # a running AxisVM locks the old DLL during updates

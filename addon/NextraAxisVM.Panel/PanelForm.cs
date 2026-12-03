@@ -1,0 +1,241 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace NextraAxisVM.Assistant
+{
+    /// <summary>
+    /// Nexiy's panel inside AxisVM: a WebView2 window owned by AxisVM's main window. This is the only code that touches
+    /// WebView2, so it lives in its own assembly (AddOns\NextraAxisVM.deps\NextraAxisVM.Panel.dll): AxisVM reads every
+    /// type of every DLL in AddOns at start-up and skips an add-on whose types do not all load, and the WebView2
+    /// assemblies only resolve after WebViewDeps has hooked AssemblyResolve. PanelHost (in the add-on) loads this
+    /// assembly by reflection and talks to the form through IPanelWindow.
+    /// The page talks to this host with NextraRhinoGh's assistant protocol, so the assistant page built for AxisVM can
+    /// replace the built-in one as a file (AddOns\NextraAxisVM.deps\assistant\assistant.html when it exists):
+    ///   the page queues messages; this window drains the queue every 50 ms (window.__nxDrain(), URL-encoded JSON array of
+    ///   JSON strings) and answers each one by id (window.__nxReply(id, json)).
+    ///   kinds: tool {tool, args} · cliDetect · cliStart {cli, prompt, model} · cliPoll {run} · cliCancel {run} · state ·
+    ///          close · status. Anything else is answered "not in this build" (never dropped: the page would wait forever).
+    /// Threading: tool calls go to the panel's engine (EngineWorker) and are awaited OFF the UI thread; only the reply is
+    /// marshalled back (BeginInvoke). AxisVM's UI thread never waits for the engine (the engine's COM calls need it).
+    /// </summary>
+    internal sealed class PanelForm : Form, IPanelWindow
+    {
+        internal static PanelForm Instance;
+        static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 64 * 1024 * 1024 };
+        static readonly HashSet<string> Tools = new HashSet<string> { "view", "query", "edit", "run", "undo", "memory", "ops" };
+
+        readonly WebView2 _web = new WebView2 { Dock = DockStyle.Fill };
+        readonly System.Windows.Forms.Timer _poll = new System.Windows.Forms.Timer { Interval = 50 };
+        readonly IWin32Window _owner;
+        bool _draining, _loaded;
+        DateTime _drainStart;
+
+        /// <summary>Called by WebViewDeps.CreatePanel (reflection): makes and shows the panel.</summary>
+        public static object Open(IntPtr axisMain)
+        {
+            try { CoreWebView2Environment.SetLoaderDllFolderPath(WebViewDeps.Folder); }
+            catch (InvalidOperationException) { /* already set, or an environment exists: the first setting stays */ }
+            Instance = new PanelForm(new OwnerHandle(axisMain));
+            Instance.Show(Instance._owner);
+            return Instance;
+        }
+
+        public Form Window { get { return this; } }
+        public IWin32Window OwnerWindow { get { return _owner; } }
+
+        sealed class OwnerHandle : IWin32Window { public OwnerHandle(IntPtr h) { Handle = h; } public IntPtr Handle { get; private set; } }
+
+        PanelForm(IWin32Window owner)
+        {
+            _owner = owner;
+            Text = "Nexiy · Nextra AI";
+            FormBorderStyle = FormBorderStyle.SizableToolWindow;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.Manual;
+            MinimumSize = new Size(340, 360);
+            var wa = Screen.FromHandle(owner.Handle).WorkingArea;
+            Bounds = new Rectangle(wa.Right - 440, wa.Bottom - 640, 420, 600);
+            Icon = null;
+            Controls.Add(_web);
+            _poll.Tick += (s, e) => { var _ = Drain(); };
+            FormClosing += (s, e) => { if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); } };
+            Load += (s, e) => { var _ = Init(); };
+        }
+
+        async Task Init()
+        {
+            try
+            {
+                var data = Path.Combine(EngineWorker.LocalDir, "webview2");
+                Directory.CreateDirectory(data);
+                var env = await CoreWebView2Environment.CreateAsync(null, data);
+                await _web.EnsureCoreWebView2Async(env);
+                var s = _web.CoreWebView2.Settings;
+                s.AreDevToolsEnabled = false;
+                s.IsStatusBarEnabled = false;
+                s.AreDefaultContextMenusEnabled = true;
+                _web.CoreWebView2.NavigationCompleted += (o, a) => { _loaded = true; };
+                _web.CoreWebView2.PermissionRequested += (o, a) =>
+                {
+                    if (a.PermissionKind == CoreWebView2PermissionKind.Microphone) a.State = CoreWebView2PermissionState.Allow;
+                };
+                var page = Path.Combine(WebViewDeps.Folder, "assistant", "assistant.html");
+                if (File.Exists(page)) _web.CoreWebView2.Navigate(new Uri(page).AbsoluteUri);
+                else _web.CoreWebView2.NavigateToString(BuiltInPage());
+                _poll.Start();
+            }
+            catch (Exception ex)
+            {
+                Publisher.Log("panel webview: " + ex);
+                Controls.Clear();
+                Controls.Add(new Label
+                {
+                    Dock = DockStyle.Fill, Padding = new Padding(16), Font = new Font("Segoe UI", 9.5f),
+                    Text = "The panel needs the Microsoft Edge WebView2 Runtime (part of Windows 11; for Windows 10: "
+                         + "https://go.microsoft.com/fwlink/p/?LinkId=2124703).\r\n\r\n" + ex.Message
+                });
+            }
+        }
+
+        static string BuiltInPage()
+        {
+            using (var s = typeof(PanelForm).Assembly.GetManifestResourceStream("NextraAxisVM.Panel.panel.html"))
+            using (var r = new StreamReader(s)) return r.ReadToEnd();
+        }
+
+        async Task Drain()
+        {
+            // a script call made while the page navigates may never return: give up on it after 3 s
+            if (_draining && (DateTime.Now - _drainStart).TotalSeconds > 3) _draining = false;
+            if (_draining || !_loaded || _web.CoreWebView2 == null) return;
+            _draining = true;
+            _drainStart = DateTime.Now;
+            try
+            {
+                var task = _web.CoreWebView2.ExecuteScriptAsync("window.__nxDrain ? window.__nxDrain() : ''");
+                if (await Task.WhenAny(task, Task.Delay(3000)) != task) return;
+                var raw = Json.Deserialize<string>(task.Result ?? "\"\"") ?? "";     // the script result is a JSON string
+                if (raw.Length == 0) return;
+                var list = Json.Deserialize<ArrayList>(Uri.UnescapeDataString(raw));
+                if (list == null) return;
+                foreach (var item in list)
+                {
+                    Dictionary<string, object> msg;
+                    try { msg = Json.Deserialize<Dictionary<string, object>>(item as string ?? ""); } catch { continue; }
+                    if (msg == null) continue;
+                    int id = 0;
+                    object v;
+                    if (msg.TryGetValue("id", out v)) try { id = Convert.ToInt32(v); } catch { }
+                    try { HandleMessage(id, msg); }
+                    catch (Exception e) { Reply(id, EngineWorker.Reply(false, "the add-on could not handle " + Str(msg, "kind") + ": " + e.Message)); }
+                }
+            }
+            catch { /* the page is (re)loading */ }
+            finally { _draining = false; }
+        }
+
+        static string Str(Dictionary<string, object> m, string k) { object v; return m.TryGetValue(k, out v) ? v as string : null; }
+
+        void HandleMessage(int id, Dictionary<string, object> m)
+        {
+            switch (Str(m, "kind"))
+            {
+                case "tool":
+                {
+                    var tool = Str(m, "tool");
+                    object args;
+                    m.TryGetValue("args", out args);
+                    if (tool == null || !Tools.Contains(tool)) { Reply(id, EngineWorker.Reply(false, "not a NextraAxisVM tool: " + tool)); break; }
+                    PanelHost.Enter();
+                    // awaited on a pool thread: the UI thread goes straight back to AxisVM's message loop
+                    Task.Run(async () =>
+                    {
+                        Dictionary<string, object> res;
+                        try { res = await PanelHost.Engine.Call(tool, args).ConfigureAwait(false); }
+                        catch (Exception e) { res = EngineWorker.Reply(false, "tool failed: " + e.Message); }
+                        finally { PanelHost.Leave(); }
+                        Reply(id, res);
+                    });
+                    break;
+                }
+                case "cliDetect":
+                    Task.Run(() => Reply(id, new Dictionary<string, object> { { "clis", CliRunner.Detect(true).Keys.Select(k => (object)new Dictionary<string, object> { { "id", k }, { "label", CliRunner.Label(k) } }).ToArray() } }));
+                    break;
+                case "cliStart":
+                    try
+                    {
+                        PanelHost.CliBusy = true;
+                        Reply(id, new Dictionary<string, object> { { "id", CliRunner.Start(Str(m, "cli"), Str(m, "prompt"), Str(m, "model")) } });
+                    }
+                    catch (Exception e) { PanelHost.CliBusy = false; Reply(id, new Dictionary<string, object> { { "error", e.Message } }); }
+                    break;
+                case "cliPoll":
+                {
+                    var r = CliRunner.Poll(Str(m, "run"));
+                    if (r.ContainsKey("done") && (bool)r["done"]) PanelHost.CliBusy = false;
+                    Reply(id, r);
+                    break;
+                }
+                case "cliCancel":
+                    CliRunner.Cancel(Str(m, "run"));
+                    PanelHost.CliBusy = false;
+                    Reply(id, new Dictionary<string, object>());
+                    break;
+                case "state":
+                    Reply(id, new Dictionary<string, object>
+                    {
+                        { "host", "axisvm" }, { "pid", Publisher.Pid }, { "addon", Host.AddonVersion },
+                        { "engine", PanelHost.Engine.Running }, { "bridge", EngineWorker.BridgeAndEngine().Item1 ?? "" }
+                    });
+                    break;
+                case "status":
+                    BeginInvoke((Action)(() => NextraAxisVMAddon.ShowStatusDialog()));
+                    Reply(id, new Dictionary<string, object>());
+                    break;
+                case "close":
+                    Hide();
+                    Reply(id, new Dictionary<string, object>());
+                    break;
+                default:
+                    Reply(id, EngineWorker.Reply(false, "not in this build of the AxisVM panel: " + Str(m, "kind")));
+                    break;
+            }
+        }
+
+        /// <summary>Runs a script in the page (UI thread; for the test harness).</summary>
+        public Task<string> Eval(string js) { return _web.CoreWebView2 == null ? Task.FromResult("null") : _web.CoreWebView2.ExecuteScriptAsync(js); }
+
+        /// <summary>The answer to message id (any thread): runs window.__nxReply on the UI thread.</summary>
+        void Reply(int id, object value)
+        {
+            string json;
+            try { json = Json.Serialize(value); } catch (Exception e) { json = Json.Serialize(EngineWorker.Reply(false, "reply could not be encoded: " + e.Message)); }
+            try
+            {
+                if (IsDisposed || !IsHandleCreated) return;
+                BeginInvoke((Action)(() =>
+                {
+                    try { if (_web.CoreWebView2 != null) { var _ = _web.CoreWebView2.ExecuteScriptAsync("window.__nxReply && window.__nxReply(" + id + ", " + json + ")"); } }
+                    catch { }
+                }));
+            }
+            catch { }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { try { _poll.Stop(); _poll.Dispose(); } catch { } try { _web.Dispose(); } catch { } }
+            if (Instance == this) Instance = null;
+            base.Dispose(disposing);
+        }
+    }
+}

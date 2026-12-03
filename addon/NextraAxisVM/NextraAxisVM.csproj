@@ -29,5 +29,8 @@
     </Reference>
     <Reference Include="System.Windows.Forms" />
     <Reference Include="System.Drawing" />
+    <Reference Include="System.Web.Extensions" />
   </ItemGroup>
+  <!-- Nexiy's panel window (WebView2) is a separate assembly, ..\NextraAxisVM.Panel, built into NextraAxisVM.deps\:
+       this DLL must not reference WebView2, because AxisVM skips an add-on whose types do not all load. -->
 </Project>

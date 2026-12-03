@@ -12,12 +12,18 @@ const readline = require("readline");
 
 const VERSION = "0.1.0";
 const MODE = (process.env.NEXTRA_MODE || "full").toLowerCase();
+// ops (typed function menu for the decision-API assistant) is off the default tool list: every listed tool's schema is
+// paid in tokens by every session. NEXTRA_OPS=1 lists it (the assistant panel, tests, or a user who wants it).
+const OPS = /^(1|true|yes|on)$/i.test(process.env.NEXTRA_OPS || "");
 const APPDATA = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
 const LOCAL = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
 const BASE = path.join(LOCAL, "NextraAxisVM");
 const first = list => list.find(p => { try { return fs.existsSync(p); } catch { return false; } });
 const ENGINE = first([path.join(__dirname, "engine"), path.join(__dirname, "..", "..", "engine")]);
 const SETUP = first([path.join(__dirname, "setup", "setup.ps1"), path.join(__dirname, "..", "..", "setup", "setup.ps1")]);
+
+// where this bridge and its engine are: the AxisVM add-on's panel starts its own worker and the person's CLI from here
+try { fs.mkdirSync(BASE, { recursive: true }); fs.writeFileSync(path.join(BASE, "bridge.json"), JSON.stringify({ bridge: __filename, engine: ENGINE || "" })); } catch {}
 
 function config() { try { return JSON.parse(fs.readFileSync(path.join(APPDATA, "NextraAxisVM", "config.json"), "utf8").replace(/^﻿/, "")); } catch { return {}; } }
 function pythonPath() { return config().python || path.join(BASE, "venv", "Scripts", "python.exe"); }
@@ -37,7 +43,7 @@ const TOOLS = [
   },
   {
     name: "query",
-    description: "Text, cheapest first. model: summary → list (filter 'type:beam' 'l3 d1' 'section:IPE*' 'vertical' 'sel' 'bbox:…') → level:'detail'. loads: cases, loads per case (filter 'case:G'), combinations. results: case|combo, kind summary|displacements|reactions|forces|surface. catalog: 'IPE 3*' | 'material C30*'. api: installed AxisVM COM type library ('line load', 'IAxisVMLoads.AddBeamDistributed', 'RSurfaceAttr'). docs, library, status (works while AxisVM is busy; shows dialogs with a screenshot; answer:'<button>' presses it), instances.",
+    description: "Text, cheapest first. model: summary → list (filter 'type:beam' 'l3 d1' 'section:IPE*' 'vertical' 'sel' 'bbox:…') → level:'detail'. loads: cases, loads per case (filter 'case:G'), combinations. results: case|combo, kind summary|displacements|reactions|forces|surface|design (steel/timber utilisation); combo:'envelope:uls'|'envelope:sls' = max/min with the governing combination. catalog: 'IPE 3*' | 'material C30*'. api: the open AxisVM's COM type library ('families' = the whole API by area with Nextra's route; 'family:design'; 'line load'; 'IAxisVMLoads.AddBeamDistributed'; 'RSurfaceAttr'). docs, library, status (works while AxisVM is busy; shows dialogs with a screenshot; answer:'<button>' presses it), instances.",
     inputSchema: { type: "object", properties: {
       scope: { type: "string", enum: ["model", "loads", "results", "catalog", "api", "docs", "library", "status", "instances"] },
       instance: { type: "string", description: "bind this session to the AxisVM with this file open (or pid); sticky; accepted by every tool" },
@@ -49,10 +55,10 @@ const TOOLS = [
   },
   {
     name: "edit",
-    description: "Change the model with NextraAxisVM shorthand (one action per line, applied independently, per-line errors; grammar: query {scope:'docs', filter:'shorthand'}), e.g. 'column 0,0,0 0,0,3.5 sec=HEB 200 mat=S 235 @ x=0:6:12'. One AxisVM undo step + checkpoint; replies with the model delta. Also analyze:'linear' (meshes unmeshed domains), import (.dxf .ifc .axs .pdf, Rhino AxisBridge .json), export (.dxf .ifc), open/save/new. Works only in the AxisVM the user opened.",
+    description: "Change the model with NextraAxisVM shorthand (one action per line, applied independently, per-line errors; grammar: query {scope:'docs', filter:'shorthand'}), e.g. 'column 0,0,0 0,0,3.5 sec=HEB 200 mat=S 235 @ x=0:6:12'. One AxisVM undo step + checkpoint; replies with the model delta. Also analyze:'linear' (meshes unmeshed domains) | 'vibration'|'buckling' + analysis_case (frequencies / critical load factors in the reply), import (.dxf .ifc .axs .pdf, Rhino AxisBridge .json), export (.dxf .ifc), open/save/new. Works only in the AxisVM the user opened.",
     inputSchema: { type: "object", properties: {
       ops: { type: "string" }, atomic: { type: "boolean" }, dry_run: { type: "boolean" }, label: { type: "string" },
-      analyze: { type: "string", enum: ["linear"] }, mesh: { type: "string", description: "'all' | 'd1 d2' | 'all size=0.5'" }, mesh_size: { type: "number" },
+      analyze: { type: "string", enum: ["linear", "vibration", "buckling"] }, analysis_case: { type: "string", description: "vibration/buckling: the load case (masses / buckling loads)" }, modes: { type: "integer" }, mesh: { type: "string", description: "'all' | 'd1 d2' | 'all size=0.5'" }, mesh_size: { type: "number" },
       import: { type: "string" }, import_options: { type: "object" }, export: { type: "string" },
       open: { type: "string" }, save: { type: "string" }, new: { type: "boolean" },
     } },
@@ -73,13 +79,24 @@ const TOOLS = [
   },
   {
     name: "memory",
-    description: "User memory outside the plugin. list (call at session start: preferences, workflows, learned rules, script library) | save_pref {text:'key: value'} | set_prefs | save_workflow {name, when, text} | log_mistake {text, fix} | compact (show proposal to user) → set_rules | save_script {name, code, doc} | read_script {name} | delete_script.",
+    description: "User memory outside the plugin. list (call at session start: preferences, workflows, learned rules, script library) | save_pref {text:'key: value'} | set_prefs | save_workflow {name, when, text} | log_mistake {text, fix} | compact (show proposal to user) → set_rules | save_script {name, code, doc} | read_script {name} | delete_script | project (this model's note: codes, loads, decisions, open questions) | save_project {section, text, replace?}.",
     inputSchema: { type: "object", properties: {
-      action: { type: "string", enum: ["list", "save_pref", "set_prefs", "save_workflow", "log_mistake", "compact", "set_rules", "save_script", "read_script", "delete_script"] },
+      action: { type: "string", enum: ["list", "save_pref", "set_prefs", "save_workflow", "log_mistake", "compact", "set_rules", "save_script", "read_script", "delete_script", "project", "save_project"] },
+      section: { type: "string", enum: ["Assumptions", "Loads", "Decisions", "Open questions"] }, replace: { type: "boolean" },
       text: { type: "string" }, fix: { type: "string" }, name: { type: "string" }, code: { type: "string" }, doc: { type: "string" }, when: { type: "string" },
     } },
   },
-].filter(t => MODE !== "ask" || t.name === "view" || t.name === "query");
+  {
+    name: "ops",
+    description: "Typed AxisVM functions (for assistants that choose from a menu instead of writing shorthand). list → functions with typed slots + the model's cases, combinations, sections, materials; elements → targetable handles; run {fn, args, targets} or a batch run {calls:[{fn,args,targets},…]} = ONE undo step ('$2' = what call 2 made; atomic:true = all or nothing). Each call runs as one shorthand line (shown in the reply).",
+    inputSchema: { type: "object", properties: {
+      action: { type: "string", enum: ["list", "elements", "run"] },
+      fn: { type: "string" }, args: { type: "object" }, targets: { type: "array", items: { type: "string" } },
+      calls: { type: "array", items: { type: "object", properties: { fn: { type: "string" }, args: { type: "object" }, targets: { type: "array", items: { type: "string" } } }, required: ["fn"] } },
+      atomic: { type: "boolean" }, label: { type: "string" }, limit: { type: "integer" },
+    } },
+  },
+].filter(t => (MODE !== "ask" || t.name === "view" || t.name === "query") && (t.name !== "ops" || OPS));
 
 // ---------------------------------------------------------------- setup state
 function setupStatus() { try { return JSON.parse(fs.readFileSync(path.join(BASE, "setup-status.json"), "utf8").replace(/^﻿/, "")); } catch { return null; } }
@@ -149,7 +166,7 @@ function toContent(msg, prefix) {
   return content;
 }
 
-const LONG = { edit: 900, run: 600 };
+const LONG = { edit: 900, run: 600, ops: 900 };
 
 async function callTool(name, args) {
   args = args || {};

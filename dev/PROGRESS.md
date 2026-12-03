@@ -6,7 +6,7 @@ Read dev/PLAN.md first (architecture, the 6 tools, possible / not possible).
 - `addon/NextraAxisVM` (C# net48): registers `!NextraAxisVM.Host.<pid>` in the ROT at AxisVM start-up (Addon_Init) and
   writes `%APPDATA%\NextraAxisVM\instances\axisvm-<pid>.json`. `Host.GetApplication()` returns the live
   IAxisVMApplication; `Host.Ping()`, `Host.RhinoImport(jsonPath, optionsJson)` (vendored AxisModelBuilder from plugin
-  dev 02 in `RhinoImport/`). Build: `cd addon/NextraAxisVM && dotnet build -c Release` → `addon/bin/NextraAxisVM.dll`.
+  dev 02 in `RhinoImport/`). Build: `cd addon/NextraAxisVM.Panel && dotnet build -c Release` (builds the add-on too) → `addon/bin/NextraAxisVM.dll` + `addon/bin/NextraAxisVM.deps/` (panel + WebView2).
   Verified: a separate Python process attaches to a running AxisVM repeatedly (~1.5 ms/call), PyAxisVM wrapping works.
   Lesson: never register AxisVM's own app object in the ROT (AxisVM disconnects it -> weak entry dies).
   Host is .NET AutoDispatch → call with raw GetIDsOfNames/Invoke (`conn.Late`), comtypes lazybind fails.

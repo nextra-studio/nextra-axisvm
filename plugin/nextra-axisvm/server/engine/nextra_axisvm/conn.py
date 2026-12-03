@@ -58,9 +58,65 @@ class Late:
         return self._d.Invoke(self._ids[name], *args)
 
 
+_AX = {}          # exe path -> comtypes wrapper module of that AxisVM's type library
+_TLIB = {}        # path -> ITypeLib, loaded once
+_ax_exe = None    # exe of the bound AxisVM
+
+
+def load_typelib(path):
+    """The type library embedded in path (an AxisVM exe, or a .tlb), loaded once. The one place the engine reads a
+    type library: the comtypes wrappers (ax) and the API index (apidocs) both come from here."""
+    if path not in _TLIB:
+        import comtypes.typeinfo as ti
+        _TLIB[path] = ti.LoadTypeLibEx(path)
+    return _TLIB[path]
+
+
+def typelib_path():
+    """Path of the type library of the AxisVM in use: the bound one's exe, else the only one running, else the
+    registered library. With X8 and 27 installed side by side the registered library can be the other version."""
+    try:
+        pid = (_session.pid if _session is not None else 0) or (STATE.get("bound") or {}).get("pid")
+        if not pid:
+            live = instances(quick=True)
+            pid = live[0]["pid"] if len(live) == 1 else 0
+        exe = win.exe_path(pid) if pid else (_ax_exe or "")
+        if exe and os.path.exists(exe):
+            return exe
+    except Exception:
+        pass
+    import axisvm.com.tlb as t
+    return t.typelib_path
+
+
 def ax():
-    import axisvm.com.tlb as t        # comtypes wrapper of the installed AxisVM type library
+    """comtypes wrapper of the BOUND AxisVM's type library. The default (axisvm.com.tlb = comtypes.gen.AxisVM) is
+    generated once from whichever AxisVM was registered; with X8 and 27 installed side by side that can be the other
+    version, and 27-only members (…_V27) would then be missing. Records and enums must come from the same module as
+    the interfaces they are passed to, so everything uses this one module."""
+    import axisvm.com.tlb as t
+    if _ax_exe and _ax_exe in _AX:
+        return _AX[_ax_exe]
     return t
+
+
+def _wrapper_for(exe):
+    """The wrapper module for exe's embedded type library: the default one when the versions match, else a versioned
+    module generated next to it (comtypes.gen._<libid>_0_<major>_<minor>, about 1 s the first time, then cached)."""
+    global _ax_exe
+    _ax_exe = exe
+    if not exe or exe in _AX:
+        return
+    import axisvm.com.tlb as t
+    try:
+        from comtypes.client._generate import _CreateWrapper
+        tlib = load_typelib(exe)
+        la = tlib.GetLibAttr()
+        cur = load_typelib(t.typelib_path).GetLibAttr()
+        same = (la.wMajorVerNum, la.wMinorVerNum) == (cur.wMajorVerNum, cur.wMinorVerNum)
+        _AX[exe] = t if same else _CreateWrapper(tlib, exe)
+    except Exception:
+        _AX[exe] = t
 
 
 class Session:
@@ -204,6 +260,7 @@ def get():
 
 
 def attach(pid, moniker=None):
+    _wrapper_for(win.exe_path(pid))
     host = Late(rot_get(moniker or "NextraAxisVM.Host.%d" % pid))
     unk = host.call("GetApplication")
     app = unk.QueryInterface(ax().IAxisVMApplication)

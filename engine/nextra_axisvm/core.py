@@ -127,6 +127,19 @@ def like(text, pattern):
     return text == pattern
 
 
+HANDLE = re.compile(r"([nld])(\d+)(?:-([nld])?(\d+))?")
+
+
+def parse_handle(t):
+    """'l3' -> ('l', [3]) · 'l3-l6' or 'l3-6' -> ('l', [3, 4, 5, 6]) · anything else -> None. The one handle parser
+    (edit, query filters, ops targets)."""
+    m = HANDLE.fullmatch(t or "")
+    if not m or (m.group(3) and m.group(3) != m.group(1)):
+        return None
+    a, b = int(m.group(2)), int(m.group(4) or m.group(2))
+    return m.group(1), list(range(a, b + 1))
+
+
 def ranges(nums, prefix=""):
     """[1,2,3,7,9,10] -> 'l1-l3 l7 l9-l10'."""
     nums = sorted(set(nums))
@@ -141,7 +154,7 @@ def ranges(nums, prefix=""):
 
 
 # ------------------------------------------------------------------ dispatch
-TOOLS = ("view", "query", "run", "edit", "undo", "memory")
+TOOLS = ("view", "query", "run", "edit", "undo", "memory", "ops")
 
 
 def dispatch(tool, args):
@@ -169,6 +182,9 @@ def dispatch(tool, args):
             undo.run(a, r)
         elif tool == "memory":
             memory.run(a, r)
+        elif tool == "ops":
+            from . import ops
+            ops.run(a, r)
         else:
             raise NxError("unknown tool '%s'" % tool, "tools: " + ", ".join(TOOLS))
         bad = a.unused()
@@ -196,9 +212,6 @@ def dispatch(tool, args):
         r.line("(%.0fs)" % dt)
     return r
 
-
-def status_text(args=None):
-    return status(args)[0]
 
 
 def status(args=None):

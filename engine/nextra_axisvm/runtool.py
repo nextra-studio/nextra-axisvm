@@ -59,7 +59,7 @@ def run(a, r):
     out = io.StringIO()
     ns = namespace(s, a.get("args") or {})
     ok = True
-    with undo.step(s, a.str("label") or "Nextra run", r) as cid:
+    with undo.step(s, a.str("label") or "Nextra run", r):
         try:
             with contextlib.redirect_stdout(out):
                 exec(compile(code, "<run>", "exec"), ns)
@@ -86,7 +86,7 @@ def run(a, r):
 
 
 def namespace(s, args):
-    from . import query as qmod
+    from . import filters
     model = s.model
 
     def h(handle):
@@ -102,7 +102,7 @@ def namespace(s, args):
         return p
 
     def q(filt=""):
-        return qmod.select(Snapshot(model, loads=False), filt, model)
+        return filters.select(Snapshot(model, loads=False), filt, model)
 
     class _LazyPyAx:            # PyAxisVM imports numba/sigmaepsilon (~30 s cold): load only when used
         def __getattr__(self, name):

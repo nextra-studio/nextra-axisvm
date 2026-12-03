@@ -3,13 +3,15 @@
 One line = one action; lines apply independently (failures are reported per line, the rest stays applied unless
 atomic:true). The whole call is ONE AxisVM undo step and one checkpoint. Grammar: skill/nextra-axisvm/shorthand.md.
 """
+import math
 import os
 import re
+import time
 
 from . import comkit as k
 from . import conn, undo
-from .core import STATE, NxError, num, ranges, trunc
-from .modeldata import Snapshot, delta
+from .core import STATE, NxError, num, parse_handle, ranges, trunc
+from .modeldata import Snapshot
 
 KV = re.compile(r"(?:^|\s)([A-Za-z_][\w]*)=")
 ELEMENTS = {"beam": "beam", "column": "beam", "rib": "rib", "truss": "truss", "bar": "truss", "line": None}
@@ -31,6 +33,7 @@ def run(a, r):
     m = s.model
     if a.has("open") and not a.bool("launch"):
         conn.open_file(s, a.str("open"))
+        STATE.pop("new_over", None)
         r.line("opened %s" % a.str("open"))
         undo.reset()
         did = True
@@ -41,6 +44,17 @@ def run(a, r):
             raise NxError("AxisVM could not create a new model (%s); the current model is still open and unchanged"
                           % (conn.error_name(c) if isinstance(c, int) else c), "query {scope:'status'} (a dialog may be open)")
         r.line("new model (%s)" % rc)
+        # AxisVM 27 names a new model Model.axs in the last folder used, and the analysis saves the model there: an
+        # existing Model.axs of the user would be overwritten (happened 2026-12-02). Remember it; analyze refuses.
+        STATE.pop("new_over", None)
+        try:
+            fn = s.model.FileName
+        except Exception:
+            fn = ""
+        if fn and os.path.isfile(fn):
+            STATE["new_over"] = os.path.normcase(os.path.abspath(fn))
+            r.line("note: AxisVM named the new model %s, which is an existing file; save it elsewhere before analysis "
+                   "(edit {save:'C:/…/name.axs'})" % fn)
         undo.reset()
         did = True
     if a.has("ops") or a.has("import") or a.has("mesh"):
@@ -53,6 +67,8 @@ def run(a, r):
                 mesh(s, a.get("mesh"), r)
         did = True
     if a.has("analyze"):
+        EIGEN.clear()
+        EIGEN.update(analysis_case=a.str("analysis_case"), modes=a.get("modes"))
         analyze(s, a.str("analyze"), a.get("mesh_size"), r)
         did = True
     if a.has("export"):
@@ -60,6 +76,10 @@ def run(a, r):
         did = True
     if a.has("save"):
         p = os.path.abspath(a.str("save"))
+        try:
+            prev = m.FileName
+        except Exception:
+            prev = ""
         old = os.path.getmtime(p) if os.path.isfile(p) else None
         rc = m.SaveToFile(p, conn.ax().lbTrue if a.bool("save_results", True) else conn.ax().lbFalse)
         if k.code(rc) in (0, None) or (isinstance(k.code(rc), int) and k.code(rc) < 0):
@@ -68,7 +88,12 @@ def run(a, r):
             raise NxError("AxisVM reported success but %s is missing, empty or not rewritten" % p,
                           "query {scope:'status'} (File save error dialog?); save to another writable folder")
         s.file = p
+        STATE.pop("new_over", None)
         r.line("saved %s" % p)
+        from . import memory
+        moved = memory.project_follow(prev, p)
+        if moved:
+            r.line(moved)
         did = True
     if not did:
         raise NxError("nothing to do", "edit {ops:'…'} | {analyze:'linear'} | {open|save|import|export:'path'} | {new:true}")
@@ -85,6 +110,16 @@ class Ctx:
         self.nodes = None
         self.created = {"l": [], "d": [], "n": []}
         self.split_mark = 0
+        self.groups = {}                     # load group name -> id (made in this call)
+        self.case_groups = {}                # case name -> load group name (case X group=Y)
+
+    def case_group(self, case):
+        g = self.case_groups.get(case)
+        if not g:
+            return 0
+        if g not in self.groups:
+            self.groups[g] = k.load_group_id(self.m, g)
+        return self.groups[g]
 
     def reset_nodes(self):
         """Node numbers changed behind the index (intersect/delete/tol): rebuild it on next use. New nodes are
@@ -165,13 +200,8 @@ def apply_ops(s, text, r, atomic=False, dry=False):
             continue
         before = None if dry or atomic else _counts(ctx.m)
         try:
-            res = op(ctx, line, dry)
+            res = apply_line(ctx, line, dry)
             ok += 1
-            if ctx.nodes is not None and len(ctx.nodes.created) > ctx.split_mark and not dry:
-                n = split_existing(ctx)          # new nodes on existing lines: split now, so later lines see the parts
-                ctx.split_mark = len(ctx.nodes.created)
-                if n:
-                    res = (res + "; " if res else "") + "split %d existing line(s) at new node(s)" % n
             if res:
                 r.line("L%d: %s" % (no, res))
         except Exception as e:
@@ -192,6 +222,18 @@ def apply_ops(s, text, r, atomic=False, dry=False):
                "(resending only the failed line would duplicate them)")
     elif fail and ok:
         r.line("fix only the failed lines (the others are applied)")
+
+
+def apply_line(ctx, line, dry=False):
+    """One shorthand line, then split existing lines at the new nodes it made (so later lines see the parts).
+    Shared by edit {ops} and the ops tool, so both give the same model for the same action."""
+    res = op(ctx, line, dry)
+    if ctx.nodes is not None and len(ctx.nodes.created) > ctx.split_mark and not dry:
+        n = split_existing(ctx)
+        ctx.split_mark = len(ctx.nodes.created)
+        if n:
+            res = (res + "; " if res else "") + "split %d existing line(s) at new node(s)" % n
+    return res
 
 
 def _err_text(e):
@@ -304,12 +346,13 @@ def check_ids(m, kind, ids):
 
 
 def handles(toks, prefix):
+    """Ids of handles of one kind ('l3 l5-l9'), or None when any token is something else."""
     out = []
     for t in toks:
-        mm = re.fullmatch(prefix + r"(\d+)(?:-%s?(\d+))?" % prefix, t)
-        if not mm:
+        h = parse_handle(t)
+        if not h or h[0] != prefix:
             return None
-        out += list(range(int(mm.group(1)), int(mm.group(2) or mm.group(1)) + 1))
+        out += h[1]
     return out
 
 
@@ -354,7 +397,9 @@ def op(ctx, line, dry):
 
     if word in ELEMENTS:
         kind = ELEMENTS[word]
-        _only(kv, word, ("mat", "sec", "sec2", "split", "release", "start", "end", "@"))
+        _only(kv, word, ("mat", "sec", "sec2", "split", "release", "start", "end", "axis", "@"))
+        if kv.get("axis"):
+            k.parse_axis(kv["axis"])                    # validate before anything is created
         for key in ("release", "start", "end"):
             if kv.get(key):
                 k.release_dofs(kv[key])              # validate before anything is created
@@ -366,6 +411,7 @@ def op(ctx, line, dry):
                 if kind:
                     k.define_line(m, lid, kind, ctx.mat(kv.get("mat")), ctx.sec(kv.get("sec")), ctx.sec(kv["sec2"]) if kv.get("sec2") else None)
                 made.append(lid)
+            _post_line_opts(ctx, made, kv)
             return "%s %s" % (word, ranges(made, "l"))
         P = pts(ctx, toks, kv)
         if len(P) < 2:
@@ -373,6 +419,15 @@ def op(ctx, line, dry):
         for p, q in zip(P, P[1:]):
             if p == q or (isinstance(p, tuple) and isinstance(q, tuple) and max(abs(x - y) for x, y in zip(p, q)) <= ctx.tol):
                 raise NxError("zero-length segment (the same point twice); nothing was created")
+        if kv.get("axis"):                              # before anything is created: axis across every segment
+            d = k.parse_axis(kv["axis"])
+            for p_, q_ in zip(P, P[1:]):
+                if isinstance(p_, tuple) and isinstance(q_, tuple):
+                    x = [b - a for a, b in zip(p_, q_)]
+                    c = (x[1] * d[2] - x[2] * d[1], x[2] * d[0] - x[0] * d[2], x[0] * d[1] - x[1] * d[0])
+                    if sum(v * v for v in c) ** 0.5 < 1e-3 * (sum(v * v for v in x) ** 0.5) * (sum(v * v for v in d) ** 0.5):
+                        raise NxError("axis=%s is along the member itself: the local z must point across it" % kv["axis"],
+                                      "vertical columns: axis=x or axis=y · horizontal beams: axis=z (default) or axis=y")
         mat = ctx.mat(kv.get("mat")) if kind else 0
         sec = ctx.sec(kv.get("sec")) if kind else 0
         sec2 = ctx.sec(kv["sec2"]) if kind and kv.get("sec2") else None
@@ -457,6 +512,23 @@ def op(ctx, line, dry):
             raise NxError("support: no node/line selected", "support n1 n4 fixed · support 0,0,0 6,0,0 pinned · support z=0 fixed · support l3 pinned")
         return "%s %s ×%d" % (spec, " ".join(out[:6]) + (" …" if len(out) > 6 else ""), len(out))
 
+    if word == "panel":
+        # panel l1-l4: a two-way load panel on a closed loop of lines; loads go on it with 'load Q p1 pz=-5'
+        lids = handles(toks, "l")
+        if not lids or kv:
+            raise NxError("panel l1-l4  (a closed loop of lines; then: load Q p1 pz=-5)",
+                          "a load panel has no stiffness: it hands area loads to the members along its edges")
+        check_ids(m, "l", lids)
+        pid = k.load_panel(m, lids)
+        return "load panel p%d on %s (load Q p%d pz=…)" % (pid, ranges(lids, "l"), pid)
+
+    if word == "rigid":
+        lids = handles(toks, "l")
+        if not lids or kv:
+            raise NxError("rigid l3 [l4 …]  (the lines' nodes move together as one rigid body)")
+        check_ids(m, "l", lids)
+        return "rigid body #%d on %s" % (k.rigid_body(m, lids), ranges(lids, "l"))
+
     if word == "release":
         lids = handles(toks, "l")
         if not lids:
@@ -475,8 +547,11 @@ def op(ctx, line, dry):
 
     if word == "case":
         if not toks:
-            raise NxError("case <name> [self]")
-        cid, new = k.load_case(m, toks[0])
+            raise NxError("case <name> [self] [group=<load group>]")
+        _only(kv, word, ("group",))
+        if kv.get("group"):
+            ctx.case_groups[toks[0]] = kv["group"]
+        cid, new = k.load_case(m, toks[0], group=ctx.case_group(toks[0]))
         extra = ""
         if len(toks) > 1 and toks[1].lower() in ("self", "selfweight", "sw"):
             extra = ", self-weight on %d element(s)" % k.self_weight(m, cid)
@@ -484,9 +559,9 @@ def op(ctx, line, dry):
 
     if word == "load":
         if len(toks) < 2:
-            raise NxError("load <case> <targets> fz=… | qz=… | pz=… | self")
+            raise NxError("load <case> <targets> fz=… | qz=… | pz=… | dt=… | self")
         FORCE, LINE, AREA = ("fx", "fy", "fz", "mx", "my", "mz"), ("qx", "qy", "qz"), ("px", "py", "pz")
-        _only(kv, word, FORCE + LINE + AREA + ("sys",))
+        _only(kv, word, FORCE + LINE + AREA + ("sys", "at", "from", "to", "dt"))
         flags, targets = set(), []
         for key, val in list(kv.items()):                 # 'qz=-2 local': a flag after the last value
             parts = val.split()
@@ -499,17 +574,35 @@ def op(ctx, line, dry):
                 kv[key] = parts[0]
         for t in toks[1:]:
             (flags.add(t.lower()) if t.lower() in LOAD_FLAGS else targets.append(t))
-        cid, _ = k.load_case(m, toks[0])
+        cid, _ = k.load_case(m, toks[0], group=ctx.case_group(toks[0]))
         if targets == ["self"]:
             return "self-weight on %d element(s)" % k.self_weight(m, cid)
         v = lambda key: float(kv.get(key, 0) or 0)
         local = "local" in flags or kv.get("sys", "").lower().startswith("l")
         projected = "projected" in flags
+        panels = [int(t[1:]) for t in targets if re.fullmatch(r"p\d+", t)]      # load panels (word 'panel')
+        targets = [t for t in targets if not re.fullmatch(r"p\d+", t)]
         n_l = check_ids(m, "l", handles([t for t in targets if _is(t, "l")], "l") or [])
         n_d = check_ids(m, "d", handles([t for t in targets if _is(t, "d")], "d") or [])
         n_n = _select_nodes(ctx, [t for t in targets if not _is(t, "l") and not _is(t, "d")], {})
+        on_member = "at" in kv                              # point load ON a member, at a position along it
+        span = "from" in kv or "to" in kv or any(".." in kv.get(x, "") for x in LINE)   # partial / trapezoidal
+        if "dt" in kv:                                      # temperature change of members
+            if n_n or n_d or not n_l or len(kv) > 1:
+                raise NxError("load dt= is a uniform temperature change of members (lines), alone on its line",
+                              "load T l3 l4 dt=20  (°C; + = warmer)")
+            for lid in n_l:
+                k.beam_thermal(m, cid, lid, v("dt"))
+            return "%d temperature load(s) in %s" % (len(n_l), toks[0])
+        if on_member and (n_n or n_d or not n_l):
+            raise NxError("load at= places a point load on members: give line handles lN only",
+                          "load Q l3 fz=-10 at=0.5 (ratio of the length) · at=2m (from the start node)")
+        if (on_member or span) and projected:
+            raise NxError("load: 'projected' is for uniform full-length line loads only")
         for got, keys, what in ((n_n, FORCE, "nodal loads take fx fy fz mx my mz [kN, kNm]"),
-                                (n_l, LINE, "line loads on lN take qx qy qz [kN/m]"),
+                                (n_l, FORCE if on_member else LINE,
+                                 "point loads on members (at=) take fx fy fz mx my mz [kN, kNm]" if on_member
+                                 else "line loads on lN take qx qy qz [kN/m]"),
                                 (n_d, LINE + AREA, "area loads on dN take px py pz [kN/m2]")):
             if got and not any(x in kv for x in keys):
                 raise NxError("load: no value for these targets: " + what)
@@ -520,15 +613,62 @@ def op(ctx, line, dry):
             k.nodal_force(m, cid, n, (v("fx"), v("fy"), v("fz"), v("mx"), v("my"), v("mz")))
             cnt += 1
         for lid in n_l:
-            k.beam_load(m, cid, lid, (v("qx"), v("qy"), v("qz")), local, projected)
+            if on_member:
+                L = float(m.Lines.Item[lid].Length)
+                k.beam_point(m, cid, lid, (v("fx"), v("fy"), v("fz"), v("mx"), v("my"), v("mz")), _pos(kv["at"], L, "at"), local)
+            elif span:
+                L = float(m.Lines.Item[lid].Length)
+                a_, b_ = _pos(kv.get("from", "0"), L, "from"), _pos(kv.get("to", "1"), L, "to")
+                if b_ - a_ <= 1e-9:
+                    raise NxError("load: to= must be after from= (got %s .. %s m of %s m)" % (num(a_), num(b_), num(L)))
+                q1, q2 = zip(*[_two(kv.get(x, "0"), x) for x in LINE])
+                k.beam_load(m, cid, lid, q1, local, False, a_, b_, q2)
+            else:
+                k.beam_load(m, cid, lid, (v("qx"), v("qy"), v("qz")), local, projected)
             cnt += 1
         for did in n_d:
             q = (v("px") or v("qx"), v("py") or v("qy"), v("pz") or v("qz"))
             k.area_load(m, cid, did, q, local, projected)
             cnt += 1
+        if panels and (on_member or span or not any(x in kv for x in AREA)):
+            raise NxError("load on a load panel takes px py pz [kN/m2] only", "load Q p1 pz=-5")
+        for pid in panels:
+            if not 0 < pid <= m.LoadPanels.Count:
+                raise NxError("load panel p%d does not exist (%d load panels)" % (pid, m.LoadPanels.Count))
+            cnt += k.panel_load(m, cid, pid, (v("px"), v("py"), v("pz")), local, projected)
         if not cnt:
             raise NxError("load: no target", "nodes nN / x,y,z · lines lN (qz=kN/m) · domains dN (pz=kN/m2)")
+        if (on_member or span) and n_l:     # say where positions start, so a reversed member is never a surprise
+            st = ["%s from n%d" % ("l%d" % lid, k.local_start(m, lid)) for lid in n_l[:6]]
+            return "%d load(s) in %s; positions measured %s%s" % (cnt, toks[0], ", ".join(st), " …" if len(n_l) > 6 else "")
         return "%d load(s) in %s" % (cnt, toks[0])
+
+    if word == "group":
+        # group SNOW incidental psi0=0.5 psi1=0.2 psi2=0 gamma=1.5 [exclusive]
+        if not toks:
+            raise NxError("group <name> <type> [psi0= psi1= psi2= gamma= gamma_inf=] [exclusive]",
+                          "types: " + " ".join(k.GROUP_TYPES))
+        _only(kv, word, ("psi0", "psi1", "psi2", "gamma", "gamma_inf"))
+        words = [t.lower() for t in toks[1:]]
+        typ = next((w for w in words if w in k.GROUP_TYPES), None)
+        bad = [w for w in words if w not in k.GROUP_TYPES and w not in ("exclusive", "additive")]
+        if not typ or bad:
+            raise NxError("group: type missing or '%s' not understood" % " ".join(bad), "types: " + " ".join(k.GROUP_TYPES))
+        try:
+            fac = {x: float(y) for x, y in kv.items()}
+        except ValueError:
+            raise NxError("group: psi0= psi1= psi2= gamma= gamma_inf= take numbers")
+        gid, new = k.load_group(m, toks[0], typ, "exclusive" in words, fac)
+        ctx.groups[toks[0]] = gid
+        return "group %s #%d (%s%s)%s" % (toks[0], gid, typ, ", exclusive" if "exclusive" in words else "",
+                                         "" if new else " (existing: factors updated)")
+
+    if word == "combo" and toks[:1] == ["auto"] and "=" not in rest:
+        bad = [t for t in toks[1:] if t.lower() not in k.AUTO_COMBO]
+        if bad:
+            raise NxError("combo auto: '%s' unknown" % " ".join(bad), "combo auto [uls sls freq quasi uls_ab] (default: uls sls freq quasi; uls_ab = EN 1990 6.10a/b)")
+        n = k.auto_combinations(m, [t.lower() for t in toks[1:]] or ["uls", "sls", "freq", "quasi"])
+        return "AxisVM generated %d combination(s) from the load groups (design code of the model)" % n
 
     if word == "combo":
         mm = re.fullmatch(r"\s*(\S+)(?:\s+(\w+))?\s*=\s*(.+)", rest)
@@ -565,9 +705,9 @@ def op(ctx, line, dry):
             raise NxError("set l3 l4 sec=IPE 330 [mat=…] [type=beam|rib|truss]")
         _handles_only(toks, word)
         check_ids(m, "l", lids)
-        _only(kv, word, ("sec", "mat", "type"))
+        _only(kv, word, ("sec", "mat", "type", "axis"))
         if not kv:
-            raise NxError("set: nothing to change", "set l3 sec=IPE 330 · mat=S 355 · type=beam|rib|truss")
+            raise NxError("set: nothing to change", "set l3 sec=IPE 330 · mat=S 355 · type=beam|rib|truss · axis=y")
         if kv.get("type") and kv["type"] not in ("beam", "rib", "truss"):
             raise NxError("set: type=%s unknown" % kv["type"], "type=beam|rib|truss")
         snap = Snapshot(m, loads=False)
@@ -576,7 +716,9 @@ def op(ctx, line, dry):
             kind = kv.get("type") or (L["type"] if L["type"] in ("beam", "rib", "truss") else "beam")
             mat = ctx.mat(kv["mat"]) if kv.get("mat") else L["mat"]
             sec = ctx.sec(kv["sec"]) if kv.get("sec") else L["sec"]
-            k.define_line(m, lid, kind, mat, sec)
+            if kv.get("sec") or kv.get("mat") or kv.get("type"):
+                k.define_line(m, lid, kind, mat, sec)
+        _post_line_opts(ctx, lids, {"axis": kv.get("axis")})
         return "set %s" % ranges(lids, "l")
 
     if word == "select":
@@ -597,11 +739,191 @@ def op(ctx, line, dry):
         ctx.reset_nodes()
         return "intersected %d line(s)" % len(lids)
 
+    if word == "arc":
+        # arc 0,0,0 3,0,1.2 6,0,0 [sec= mat= type=beam|rib|truss|line]: a true circle arc from the first point through the
+        # second to the third (one AxisVM line, not segments)
+        _only(kv, word, ("sec", "mat", "type"))
+        kind = ELEMENTS.get(kv.get("type", "beam"), "?")
+        if kind == "?":
+            raise NxError("arc: type=%s unknown" % kv["type"], "type=beam (default) | rib | truss | line")
+        P = pts(ctx, toks, kv)
+        if len(P) != 3 or not all(isinstance(p, tuple) for p in P):
+            raise NxError("arc needs three points x,y,z: start, a point on the arc, end", "arc 0,0,0 3,0,1.2 6,0,0 sec=IPE 300")
+        if k.arc_data(*P) is None:                       # before anything is created
+            raise NxError("arc: the three points are on one straight line", "the middle point must lie ON the arc, off the chord")
+        mat = ctx.mat(kv.get("mat")) if kind else 0
+        sec = ctx.sec(kv.get("sec")) if kind else 0
+        a_, b_ = node_of(ctx, P[0]), node_of(ctx, P[2])
+        lid = k.arc(m, a_, b_, P[0], P[1], P[2], ctx.tol)
+        if kind:
+            k.define_line(m, lid, kind, mat, sec)
+        ctx.created["l"].append(lid)
+        c, _, sweep = k.arc_data(P[0], P[1], P[2])
+        R = sum((x - y) ** 2 for x, y in zip(P[0], c)) ** 0.5
+        return "arc l%d (%s, R=%s m, %s deg)" % (lid, kind or "line", num(R, 3), num(math.degrees(sweep), 1))
+
+    if word in ("move", "copy", "mirror"):
+        return _transform(ctx, word, toks, kv)
+
+    if word == "design":
+        # design steel l1-l4 [ky=1 kz=0.7] [braced]   · design timber l5 [braced]
+        kind = (toks[:1] or [""])[0].lower()
+        if kind not in ("steel", "timber"):
+            raise NxError("design steel|timber <lines> [ky= kz=] [braced]",
+                          "design steel l1-l4 · design timber l5 braced (cross-section checks only) · ky/kz: buckling length factors")
+        _only(kv, word, ("ky", "kz"))
+        rest_t = [t for t in toks[1:] if t.lower() != "braced"]
+        _handles_only(rest_t, word)
+        lids = check_ids(m, "l", handles(rest_t, "l") or [])
+        if not lids:
+            raise NxError("design: give the member lines (l1 l2 l4-l9)")
+        snap = Snapshot(m, loads=False)
+        bad = [lid for lid in lids if snap.lines[lid]["type"] not in ("beam", "rib")]
+        if bad:
+            raise NxError("design: %s are not beams (%s)" % (ranges(bad, "l"), snap.lines[bad[0]]["type"]),
+                          "steel and timber design members are beams; define them first: beam l3")
+        try:
+            ky, kz = float(kv.get("ky", 1)), float(kv.get("kz", 1))
+        except ValueError:
+            raise NxError("design: ky= kz= take numbers (buckling length / member length)")
+        braced = any(t.lower() == "braced" for t in toks[1:])
+        fn = k.steel_design if kind == "steel" else k.timber_design
+        ids = fn(m, lids, ky, kz, braced)
+        return "%s design member(s) on %s (%s)%s; utilisation after analysis: query {scope:'results', kind:'design'}" % (
+            kind, ranges(lids, "l"), "cross-section only" if braced else "with buckling, ky=%s kz=%s" % (num(ky), num(kz)),
+            "" if len(ids) == len(lids) else " — %d made" % len(ids))
+
     raise NxError("unknown action '%s'" % word,
-                  "units tol use mat sec beam column rib truss line plate slab shell wall membrane hole support release case load combo delete set select intersect")
+                  "units tol use mat sec beam column rib truss line plate slab shell wall membrane hole support release case load combo group delete set select intersect design arc move copy mirror panel rigid")
+
+
+SURF_KIND = {"plate": "plate", "shell": "shell", "membrane": "membrane", "membrane-strain": "membrane_strain"}
+
+
+def _transform(ctx, word, toks, kv):
+    """move / copy / mirror of members and surfaces (AxisVM's COM API has no transform, so the geometry is rebuilt):
+         move l1 l2 d3 n7 dx=0 dy=0 dz=0.5     the nodes move; members attached to them stretch (arcs move whole)
+         copy l1-l4 d1 dx=6 [n=3]              n copies, each dx/dy/dz further; type, section, material, thickness kept
+         mirror l1-l4 d1 x=6                   a mirrored copy about the plane x=6 (or y=…, z=…)
+       Copies carry geometry and element properties only: supports, loads, releases and local axes are not copied."""
+    m = ctx.m
+    _handles_only(toks, word)
+    _only(kv, word, ("dx", "dy", "dz", "n") if word != "mirror" else ("x", "y", "z"))
+    lids = check_ids(m, "l", handles([t for t in toks if _is(t, "l")], "l") or [])
+    dids = check_ids(m, "d", handles([t for t in toks if _is(t, "d")], "d") or [])
+    nids = check_ids(m, "n", handles([t for t in toks if _is(t, "n")], "n") or []) if word == "move" else []
+    if word != "move" and any(_is(t, "n") for t in toks):
+        raise NxError("%s takes lines lN and domains dN (nodes come with them)" % word)
+    if not (lids or dids or nids):
+        raise NxError("%s: give the elements (l1 l2 d1%s)" % (word, " n5" if word == "move" else ""),
+                      "move l1 dz=0.5 · copy l1-l4 d1 dx=6 n=3 · mirror l1-l4 x=6")
+    snap = Snapshot(m, loads=False)
+    try:
+        if word == "mirror":
+            if len(kv) != 1:
+                raise ValueError
+            ax_, c = next(iter(kv.items()))
+            i_, c = "xyz".index(ax_), float(c) * ctx.unit
+            Ts = [lambda p, i_=i_, c=c: tuple(2 * c - v if j == i_ else v for j, v in enumerate(p))]
+        else:
+            d = [float(kv.get(x, 0) or 0) * ctx.unit for x in ("dx", "dy", "dz")]
+            if not any(d):
+                raise NxError("%s: give dx=, dy= and/or dz= (m)" % word)
+            n = int(kv.get("n", 1))
+            if word == "move" and "n" in kv or n < 1 or n > 100:
+                raise NxError("n= (copies) is for copy only, 1..100")
+            Ts = [lambda p, k_=k_: tuple(v + d[j] * k_ for j, v in enumerate(p)) for k_ in range(1, n + 1)]
+    except ValueError:
+        raise NxError("%s: numbers expected" % word, "mirror l1 x=6 (one plane) · copy l1 dx=6 n=2 · move l1 dz=0.5")
+    if word == "move":
+        nodes = set(nids)
+        for lid in lids:
+            nodes |= {snap.lines[lid]["n1"], snap.lines[lid]["n2"]}
+        for did in dids:
+            for lid in snap.domains[did]["lines"]:
+                nodes |= {snap.lines[lid]["n1"], snap.lines[lid]["n2"]}
+        arcs = [i for i in range(1, len(snap.lines)) if snap.lines[i]["geom"] == 1 and
+                ({snap.lines[i]["n1"], snap.lines[i]["n2"]} & nodes)]
+        half = [i for i in arcs if not {snap.lines[i]["n1"], snap.lines[i]["n2"]} <= nodes]
+        if half:
+            raise NxError("move would bend arc(s) %s (only one end moves)" % ranges(half, "l"), "move the whole arc: add it to the targets")
+        geo = {}
+        for i in arcs:
+            g = m.Lines.Item[i].GetGeomData(conn.ax().RLineGeomData())
+            geo[i] = g[0] if isinstance(g, (tuple, list)) else g
+        T = Ts[0]
+        ns = sorted(nodes)
+        k.check(m.Nodes.BulkSetNodeCoord(ns, [k.rec("RPoint3d", x=q[0], y=q[1], z=q[2]) for q in (T(snap.nodes[i]) for i in ns)]),
+                "move nodes")
+        for i, g in geo.items():
+            ca = g.CircleArc
+            c = T((ca.Center.x, ca.Center.y, ca.Center.z))
+            ca.Center = k.rec("RPoint3d", x=c[0], y=c[1], z=c[2])
+            g.CircleArc = ca
+            m.Lines.Item[i].SetGeomData(g)
+        ctx.reset_nodes()
+        return "moved %d node(s)%s; attached members follow" % (len(ns), " and %d arc(s)" % len(arcs) if arcs else "")
+    # copy / mirror
+    allL = list(dict.fromkeys(lids + [l_ for did in dids for l_ in snap.domains[did]["lines"]]))
+    made_l, made_d = [], []
+    for T in Ts:
+        new = {}
+        for lid in allL:
+            L = snap.lines[lid]
+            p1, p2 = snap.nodes[L["n1"]], snap.nodes[L["n2"]]
+            a_, b_ = node_of(ctx, T(p1)), node_of(ctx, T(p2))
+            if L["geom"] == 1:
+                new[lid] = k.arc(m, a_, b_, T(p1), T(k.line_mid(m, lid)), T(p2), ctx.tol)
+            elif L["geom"] == 0:
+                new[lid] = k.line_between(m, a_, b_)[0]
+            else:
+                raise NxError("l%d is an ellipse arc: %s supports straight lines and circle arcs" % (lid, word))
+            if L["type"] in ("beam", "rib", "truss"):
+                k.define_line(m, new[lid], L["type"], L["mat"], L["sec"], L["sec2"] or None)
+            made_l.append(new[lid])
+        for did in dids:
+            D = snap.domains[did]
+            made_d.append(k.domain(m, [new[l_] for l_ in D["lines"]], SURF_KIND.get(D["type"], "shell"), D["t"], D["mat"]))
+    ctx.created["l"] += made_l
+    ctx.created["d"] += made_d
+    return "%s: %s%s%s (geometry and element properties; supports, loads, releases not copied)" % (
+        "mirrored" if word == "mirror" else "%d cop%s" % (len(Ts), "y" if len(Ts) == 1 else "ies"),
+        ranges(made_l, "l") if made_l else "", " " if made_l and made_d else "", ranges(made_d, "d") if made_d else "")
+
+
+def _pos(v, L, what):
+    """Position along a member from the start of its local x (the first point it was drawn from; the reply names that
+    node): a ratio 0..1 of the length, or a length with m: '2.4m'."""
+    t = str(v).strip().lower()
+    try:
+        x = float(t[:-1]) if t.endswith("m") else float(t) * L
+    except ValueError:
+        raise NxError("%s=%s: a ratio 0..1 of the length, or a length like 2.4m" % (what, v))
+    if x < -1e-9 or x > L + 1e-9:
+        raise NxError("%s=%s is outside the member (length %s m)" % (what, v, num(L)))
+    return min(max(x, 0.0), L)
+
+
+def _two(v, what):
+    """'-5' -> (-5, -5) · '-2..-6' -> (-2, -6): a trapezoidal intensity from 'from' to 'to'."""
+    t = str(v).strip()
+    try:
+        if ".." in t:
+            a, b = t.split("..", 1)
+            return float(a), float(b)
+        return float(t), float(t)
+    except ValueError:
+        raise NxError("%s=%s: a number, or start..end for a trapezoid (qz=-2..-6)" % (what, v))
 
 
 def _post_line_opts(ctx, lids, kv):
+    if kv.get("axis"):
+        d = k.parse_axis(kv["axis"])
+        for lid in lids:
+            k.check_axis(ctx.m, lid, d)
+        ref = k.reference_vector(ctx.m, d)
+        for lid in lids:
+            ctx.m.Lines.Item[lid].Reference = ref
     if kv.get("start") or kv.get("end"):
         for lid in lids:
             k.releases(ctx.m, lid, start=kv.get("start"), end=kv.get("end"))
@@ -822,6 +1144,9 @@ def _check_writable(path):
     modal 'File save error' dialog and the analysis returns only 'failed (0)', so check first."""
     if not path:
         return
+    if STATE.get("new_over") == os.path.normcase(os.path.abspath(path)):
+        raise NxError("this new model is still named %s, an existing file: the analysis would save over it" % path,
+                      "ask the user where to save, then edit {save:'C:/…/model.axs'} and analyze again")
     folder = os.path.dirname(path)
     probe = os.path.join(folder or ".", "~nextra_write_test.tmp")
     try:
@@ -834,6 +1159,64 @@ def _check_writable(path):
         raise NxError("AxisVM cannot write next to the model file %s (%s); the analysis would stop at a "
                       "'File save error' dialog" % (path, e.strerror or e),
                       "ask the user where to save, then edit {save:'C:/…/model.axs'} and analyze again")
+
+
+EIGEN = {}          # set by run(): analysis_case, modes (edit args used only by eigen analyses)
+
+
+def eigen(s, kind, r):
+    """Vibration (frequencies, masses from the element self-weight) or buckling (critical load factors of a case),
+    then the first results in the reply. Hand-checked: cantilever frequency and Euler load."""
+    a = conn.ax()
+    m = s.model
+    case = EIGEN.get("analysis_case")
+    if not case:
+        raise NxError("%s needs analysis_case:'<load case>'" % kind,
+                      "vibration: the case whose loads/self-weight give the masses · buckling: the case whose loads buckle")
+    cid, _ = k.load_case(m, case, create=False)
+    n = int(EIGEN.get("modes") or (6 if kind == "vibration" else 3))
+    _check_writable(m.FileName)
+    undo.analysed()
+    ui = a.cuiNoUserInteractionWithAutoCorrectNoShow
+    if kind == "vibration":
+        p = k.rec("RVibration", LoadCase=cid, Iterations=50, ModeShapes=n, EigenValueConvergence=1e-10,
+                  EigenVectorConvergence=1e-5, ConvertLoadsToMasses=a.lbTrue, ConcentratedMasses=a.lbTrue,
+                  ElementMasses=a.lbFalse, MassComponentX=a.lbTrue, MassComponentY=a.lbTrue, MassComponentZ=a.lbTrue)
+        # masses = the case's loads (self-weight in G) converted: a 3 m IPE 300 cantilever gives 10.72 / 39.89 Hz,
+        # hand 10.78 / 40.1. ElementMasses on top counts the mass again (6.19 Hz), so it stays off (2026-12-03).
+        rc = m.Calculation.Vibration(p, ui)
+        at, unit = a.atLinearVibration, "Hz"
+    else:
+        p = k.rec("RBuckling", LoadCase=cid, Iterations=50, ModeShapes=n, EigenValueConvergence=1e-10,
+                  EigenVectorConvergence=1e-5)
+        rc = m.Calculation.Buckling(p, ui)
+        at, unit = a.atBuckling, ""
+    c = k.code(rc)
+    if c != a.lbTrue and c != 1:
+        from . import win
+        dlg = win.dialogs(s.pid) if s.pid else []
+        raise NxError("%s analysis failed (%s)%s" % (kind, c, "; AxisVM shows: " + "; ".join(t for t, _ in dlg) if dlg else ""),
+                      "check supports (mechanism?) and that the case has loads or self-weight; query {scope:'status'}")
+    R = m.Results
+    vals = []
+    for rcase in range(int(R.ResultCaseCount[at]), 0, -1):          # the result case of this load case, newest first
+        try:
+            par = (R.GetVibrationParameters if kind == "vibration" else R.GetBucklingParameters)(rcase, p)
+            rec_ = par[0] if isinstance(par, (tuple, list)) else p
+            if int(getattr(rec_, "LoadCase", cid)) != cid:
+                continue
+        except Exception:
+            pass
+        res = R.GetAllFrequencies(at, rcase) if kind == "vibration" else R.GetAllNcr(rcase)
+        if k.code(res) and k.code(res) > 0:
+            vals = [float(x) for x in res[0]][:n]
+            break
+    r.line("%s analysis of case %s done: %s" % (kind, case, ", ".join(
+        ("mode %d %s %s" % (i, num(v, 4), unit)).strip() for i, v in enumerate(vals, 1)) or "no modes returned"))
+    if kind == "buckling" and vals:
+        r.line("factor < 1: the loads of %s exceed the first buckling load (Ncr = factor × load)" % case
+               if min(vals) < 1 else "the loads of %s times %s reach the first buckling load" % (case, num(min(vals), 4)))
+    r.line("mode shapes: view {target:'axisvm'} after selecting the result in AxisVM")
 
 
 def analyze(s, kind, mesh_size, r):
@@ -850,15 +1233,21 @@ def analyze(s, kind, mesh_size, r):
     if kind.startswith("lin"):
         _check_writable(m.FileName)
         undo.analysed()
-        rc = calc.LinearAnalysis(ui)
+        try:
+            rc = calc.LinearAnalysis(ui)
+        except Exception as e:
+            # AxisVM 27: the first analysis after start can fail once with E_UNEXPECTED ('Catastrophic failure');
+            # the same call succeeds right after (seen 1 of 2 regress runs, 2026-12-02)
+            if conn.hresult(e) != -2147418113:
+                raise
+            time.sleep(1)
+            rc = calc.LinearAnalysis(ui)
     elif kind.startswith("non"):
         raise NxError("nonlinear analysis needs parameters", "use run with model.Calculation.NonLinearAnalysis(params, %d); see query {scope:'api', filter:'RNonLinearAnalysis'}" % ui)
-    elif kind.startswith("vib"):
-        raise NxError("vibration analysis needs parameters", "run: model.Calculation.Vibration(...) — query {scope:'api', filter:'IAxisVMCalculation.Vibration'}")
-    elif kind.startswith("buck"):
-        raise NxError("buckling analysis needs parameters", "run: model.Calculation.Buckling(...) — query {scope:'api', filter:'IAxisVMCalculation.Buckling'}")
+    elif kind.startswith(("vib", "buck")):
+        return eigen(s, "vibration" if kind.startswith("vib") else "buckling", r)
     else:
-        raise NxError("analyze: linear (nonlinear/vibration/buckling through run)")
+        raise NxError("analyze: linear | vibration | buckling (nonlinear through run)")
     code = k.code(rc)
     if code != a.lbTrue and code != 1:
         from . import win

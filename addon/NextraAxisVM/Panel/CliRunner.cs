@@ -1,0 +1,301 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Web.Script.Serialization;
+
+namespace NextraAxisVM.Assistant
+{
+    /// <summary>
+    /// CLI mode of the panel (ported from NextraRhinoGh's CliRunner): the person's own AI command-line tool (Claude Code
+    /// `claude`, OpenAI `codex`, Google `gemini`) with their own subscription does the thinking and works THIS AxisVM through
+    /// the NextraAxisVM MCP bridge (NEXTRA_AXISVM_PID = this process), exactly as the desktop apps do. Only the NextraAxisVM
+    /// tools are pre-approved. The request goes in on stdin (never on a command line); the CLI's JSON event stream comes
+    /// back as steps the panel shows (cliPoll).
+    /// </summary>
+    internal static class CliRunner
+    {
+        public static readonly string[] Known = { "claude", "codex", "gemini" };
+        public static string Label(string id) { return id == "claude" ? "Claude Code" : id == "codex" ? "Codex (OpenAI)" : id == "gemini" ? "Gemini CLI" : id; }
+        static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 };
+
+        sealed class Run
+        {
+            public Process P;
+            public readonly ConcurrentQueue<Dictionary<string, object>> Events = new ConcurrentQueue<Dictionary<string, object>>();
+            public volatile bool Done;
+            public string Final = "", Error;
+            public DateTime Started = DateTime.Now;
+        }
+        static readonly ConcurrentDictionary<string, Run> Runs = new ConcurrentDictionary<string, Run>();
+        static int _next;
+        static Dictionary<string, string> _found;
+
+        /// <summary>Installed CLIs: id -> path (cached; refresh re-reads).</summary>
+        public static Dictionary<string, string> Detect(bool refresh = false)
+        {
+            if (_found != null && !refresh) return _found;
+            var d = new Dictionary<string, string>();
+            foreach (var id in Known)
+            {
+                var p = Which(id);
+                if (p != null) d[id] = p;
+            }
+            return _found = d;
+        }
+
+        static string Which(string name)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("where.exe", name) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+                using (var p = Process.Start(psi))
+                {
+                    var o = p.StandardOutput.ReadToEnd();
+                    p.WaitForExit(5000);
+                    var lines = o.Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0).ToList();
+                    return lines.FirstOrDefault(x => x.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                        ?? lines.FirstOrDefault(x => x.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase));
+                }
+            }
+            catch { return null; }
+        }
+
+        /// <summary>(file, args) to start a CLI: an npm .cmd shim is resolved to `node script`, so every argument is passed
+        /// as its own argument (no shell quoting of paths or config values).</summary>
+        static Tuple<string, List<string>> Launcher(string path)
+        {
+            if (path.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase))
+            {
+                var text = File.ReadAllText(path);
+                var m = Regex.Match(text, @"%(?:~)?dp0%?\\?([^""%]+?\.(?:js|mjs|cjs))", RegexOptions.IgnoreCase);
+                if (m.Success)
+                {
+                    var script = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(path), m.Groups[1].Value.TrimStart('\\')));
+                    var node = Path.Combine(Path.GetDirectoryName(path), "node.exe");
+                    return Tuple.Create(File.Exists(node) ? node : "node", new List<string> { script });
+                }
+            }
+            return Tuple.Create(path, new List<string>());
+        }
+
+        /// <summary>Windows command-line quoting of one argument (CommandLineToArgvW rules).</summary>
+        static string Quote(string a)
+        {
+            if (a.Length > 0 && a.IndexOfAny(new[] { ' ', '\t', '"' }) < 0) return a;
+            var sb = new StringBuilder("\"");
+            int bs = 0;
+            foreach (var c in a)
+            {
+                if (c == '\\') { bs++; continue; }
+                if (c == '"') { sb.Append('\\', bs * 2 + 1); sb.Append('"'); bs = 0; continue; }
+                sb.Append('\\', bs); bs = 0; sb.Append(c);
+            }
+            sb.Append('\\', bs * 2);
+            return sb.Append('"').ToString();
+        }
+
+        static Dictionary<string, object> ServerJson(string command, List<string> args, Dictionary<string, string> env)
+        {
+            var j = new Dictionary<string, object> { { "command", command }, { "args", args.ToArray() } };
+            if (env.Count > 0) j["env"] = env;
+            return j;
+        }
+
+        static string Toml(string s) { return "\"" + (s ?? "").Replace("\\", "/").Replace("\"", "\\\"") + "\""; }
+
+        public static string Start(string cli, string prompt, string model)
+        {
+            string path;
+            if (!Detect().TryGetValue(cli ?? "", out path)) throw new InvalidOperationException(Label(cli) + " is not installed (or not on the PATH)");
+            var bridge = EngineWorker.BridgeAndEngine().Item1;
+            if (string.IsNullOrEmpty(bridge) || !File.Exists(bridge))
+                throw new InvalidOperationException("the NextraAxisVM bridge was not found: start your AI app with the NextraAxisVM plugin once, then try again");
+            const string name = "nextra-axisvm";
+            var env = new Dictionary<string, string> { { "NEXTRA_AXISVM_PID", Environment.GetEnvironmentVariable("NEXTRA_AXISVM_PID") ?? Process.GetCurrentProcess().Id.ToString() } };
+            var bargs = new List<string> { bridge.Replace('\\', '/') };
+            var launch = Launcher(path);
+            var args = new List<string>(launch.Item2);
+            var tmp = Path.Combine(Path.GetTempPath(), "nexiy-axisvm-cli-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(tmp);
+            var psi = new ProcessStartInfo(launch.Item1)
+            {
+                UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+                CreateNoWindow = true, WorkingDirectory = tmp, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
+            };
+            psi.EnvironmentVariables["NO_COLOR"] = "1";
+            if (cli == "claude")
+            {
+                var cfg = new Dictionary<string, object> { { "mcpServers", new Dictionary<string, object> { { name, ServerJson("node", bargs, env) } } } };
+                var cfgPath = Path.Combine(tmp, "mcp.json");
+                File.WriteAllText(cfgPath, Json.Serialize(cfg));
+                args.AddRange(new[] { "-p", "--output-format", "stream-json", "--verbose", "--mcp-config", cfgPath, "--strict-mcp-config", "--allowedTools", "mcp__" + name });
+                if (!string.IsNullOrWhiteSpace(model)) { args.Add("--model"); args.Add(model); }
+            }
+            else if (cli == "codex")
+            {
+                args.AddRange(new[] { "exec", "--json", "--skip-git-repo-check", "-s", "read-only", "-c", "approval_policy=\"never\"" });
+                args.Add("-c"); args.Add("mcp_servers." + name + ".command=" + Toml("node"));
+                args.Add("-c"); args.Add("mcp_servers." + name + ".args=[" + string.Join(",", bargs.Select(Toml)) + "]");
+                args.Add("-c"); args.Add("mcp_servers." + name + ".default_tools_approval_mode=\"approve\"");
+                foreach (var kv in env) { args.Add("-c"); args.Add("mcp_servers." + name + ".env." + kv.Key + "=" + Toml(kv.Value)); }
+                if (!string.IsNullOrWhiteSpace(model)) { args.Add("-m"); args.Add(model); }
+                args.Add("-");
+            }
+            else if (cli == "gemini")
+            {
+                Directory.CreateDirectory(Path.Combine(tmp, ".gemini"));
+                var srv = ServerJson("node", bargs, env);
+                srv["trust"] = true;
+                File.WriteAllText(Path.Combine(tmp, ".gemini", "settings.json"),
+                    Json.Serialize(new Dictionary<string, object> { { "mcpServers", new Dictionary<string, object> { { name, srv } } } }));
+                args.AddRange(new[] { "-o", "stream-json" });
+                if (!string.IsNullOrWhiteSpace(model)) { args.Add("-m"); args.Add(model); }
+                args.Add("--allowed-mcp-server-names"); args.Add(name);
+            }
+            else throw new InvalidOperationException("unknown CLI " + cli);
+            psi.Arguments = string.Join(" ", args.Select(Quote));
+
+            var run = new Run();
+            var id = "cli" + System.Threading.Interlocked.Increment(ref _next);
+            Runs[id] = run;
+            var p = Process.Start(psi);
+            if (p == null) throw new InvalidOperationException("could not start " + Label(cli));
+            run.P = p;
+            var stdin = new StreamWriter(p.StandardInput.BaseStream, new UTF8Encoding(false));
+            stdin.Write(prompt ?? "");
+            stdin.Close();
+            var err = new StringBuilder();
+            p.ErrorDataReceived += (s, e) => { if (e.Data != null && err.Length < 4000) err.AppendLine(e.Data); };
+            p.BeginErrorReadLine();
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    string line;
+                    while ((line = p.StandardOutput.ReadLine()) != null) Parse(cli, line, run);
+                    p.WaitForExit();
+                    if (p.ExitCode != 0 && string.IsNullOrEmpty(run.Final))
+                        run.Error = KeyLine(Regex.Replace(err.ToString(), @"(sk-|AIza)[\w\-]{6,}", "$1…")) ?? (Label(cli) + " stopped (exit " + p.ExitCode + ")");
+                }
+                catch (Exception e) { run.Error = e.Message; }
+                finally { run.Done = true; try { Directory.Delete(tmp, true); } catch { } }
+            });
+            return id;
+        }
+
+        static string KeyLine(string err)
+        {
+            var key = (err ?? "").Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0 && !l.StartsWith("-") && !l.StartsWith("at ")
+                && Regex.IsMatch(l, @"\b(error|not enough arguments|unknown (arguments?|options?)|invalid|unauthori[sz]ed|not logged|log ?in|sign ?in|no longer supported|quota|rate.?limit)\b", RegexOptions.IgnoreCase));
+            if (key != null) return Short(key, 400);
+            var t = (err ?? "").Trim();
+            return t.Length == 0 ? null : t.Length > 400 ? t.Substring(0, 400) : t;
+        }
+
+        static string Short(string s, int n) { s = (s ?? "").Trim(); return s.Length == 0 ? null : s.Length > n ? s.Substring(s.Length - n) : s; }
+
+        static void Emit(Run r, string kind, string text, string tool = null)
+        {
+            var o = new Dictionary<string, object> { { "kind", kind }, { "text", text ?? "" } };
+            if (tool != null) o["tool"] = tool;
+            r.Events.Enqueue(o);
+        }
+
+        static object Get(object o, params string[] path)
+        {
+            foreach (var k in path)
+            {
+                var d = o as Dictionary<string, object>;
+                if (d == null || !d.TryGetValue(k, out o)) return null;
+            }
+            return o;
+        }
+
+        static string ToolName(string n) { return Regex.Replace(n ?? "", @"^mcp_{1,2}[\w\-]+?_{1,2}", ""); }
+
+        /// <summary>One line of the CLI's JSON stream -> steps (tool, text) and the final answer.</summary>
+        static void Parse(string cli, string line, Run r)
+        {
+            Dictionary<string, object> j;
+            try { j = Json.Deserialize<Dictionary<string, object>>(line); } catch { return; }
+            if (j == null) return;
+            var type = Get(j, "type") as string;
+            if (cli == "claude")
+            {
+                if (type == "assistant")
+                {
+                    var content = Get(j, "message", "content") as System.Collections.ArrayList;
+                    if (content != null)
+                        foreach (var c in content)
+                        {
+                            var ct = Get(c, "type") as string;
+                            if (ct == "tool_use") Emit(r, "tool", Short(Json.Serialize(Get(c, "input")), 160), ToolName(Get(c, "name") as string));
+                            else if (ct == "text") Emit(r, "text", Get(c, "text") as string);
+                        }
+                }
+                else if (type == "result")
+                {
+                    r.Final = (Get(j, "result") as string) ?? r.Final;
+                    if (Get(j, "is_error") is bool && (bool)Get(j, "is_error")) r.Error = r.Final;
+                }
+            }
+            else if (cli == "codex")
+            {
+                var it = Get(j, "item");
+                if (type == "item.completed" && it != null)
+                {
+                    var t = Get(it, "type") as string;
+                    if (t == "mcp_tool_call") Emit(r, "tool", Short(Json.Serialize(Get(it, "arguments")), 160), Get(it, "tool") as string);
+                    else if (t == "agent_message") { Emit(r, "text", Get(it, "text") as string); r.Final = (Get(it, "text") as string) ?? r.Final; }
+                    else if (t == "command_execution") Emit(r, "tool", Short(Get(it, "command") as string, 120), "shell (read-only)");
+                }
+                else if (type == "turn.failed" || type == "error") r.Error = Short(line, 300);
+            }
+            else if (cli == "gemini")
+            {
+                if (type == "tool_use") Emit(r, "tool", Short(Json.Serialize(Get(j, "parameters")), 160), ToolName(Get(j, "tool_name") as string));
+                else if (type == "message" && (Get(j, "role") as string) == "assistant") r.Final += Get(j, "content") as string;
+                else if (type == "result" && (Get(j, "status") as string) != "success") r.Error = Short(line, 300);
+            }
+        }
+
+        /// <summary>New steps since the last poll, and the answer when finished.</summary>
+        public static Dictionary<string, object> Poll(string id)
+        {
+            Run r;
+            if (id == null || !Runs.TryGetValue(id, out r)) return new Dictionary<string, object> { { "done", true }, { "error", "unknown run" } };
+            var arr = new List<object>();
+            Dictionary<string, object> e;
+            while (r.Events.TryDequeue(out e)) arr.Add(e);
+            var o = new Dictionary<string, object> { { "events", arr }, { "done", r.Done }, { "seconds", (int)(DateTime.Now - r.Started).TotalSeconds } };
+            if (r.Done)
+            {
+                o["final"] = r.Final;
+                if (r.Error != null) o["error"] = r.Error;
+                Run gone;
+                Runs.TryRemove(id, out gone);
+            }
+            return o;
+        }
+
+        public static void Cancel(string id)
+        {
+            Run r;
+            if (id != null && Runs.TryGetValue(id, out r)) try { KillTree(r.P); } catch { }
+        }
+
+        static void KillTree(Process p)
+        {
+            if (p == null || p.HasExited) return;
+            try { Process.Start(new ProcessStartInfo("taskkill", "/T /F /PID " + p.Id) { CreateNoWindow = true, UseShellExecute = false }).WaitForExit(3000); }
+            catch { try { p.Kill(); } catch { } }
+        }
+
+        public static void CancelAll() { foreach (var id in Runs.Keys.ToList()) Cancel(id); }
+    }
+}

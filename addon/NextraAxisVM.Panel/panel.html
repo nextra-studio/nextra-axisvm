@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nexiy</title>
+<style>
+  :root { --lime: #a6e553; --ink: #1c2a22; --bg: #f6f8fb; --line: #dfe5ec; --mute: #6b7785; --err: #b3261e; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font: 13px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--ink); background: var(--bg); display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); background: #fff; }
+  header b { font-size: 14px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--lime); box-shadow: 0 0 0 2px var(--ink) inset; }
+  .dot.busy { animation: pulse 0.9s ease-in-out infinite; }
+  @keyframes pulse { 50% { transform: scale(1.35); } }
+  .seg { margin-left: auto; display: flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg button { border: 0; background: #fff; padding: 4px 9px; cursor: pointer; font: inherit; color: var(--mute); }
+  .seg button.on { background: var(--ink); color: #fff; }
+  #cli { font: inherit; border: 1px solid var(--line); border-radius: 6px; padding: 3px; display: none; }
+  #log { flex: 1; overflow-y: auto; padding: 10px; }
+  .msg { margin: 0 0 10px; white-space: pre-wrap; word-break: break-word; }
+  .me { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-family: Consolas, monospace; font-size: 12px; }
+  .out { font-family: Consolas, monospace; font-size: 12px; }
+  .ai { }
+  .step { color: var(--mute); font-size: 12px; margin: 0 0 4px; }
+  .err { color: var(--err); }
+  .hint { color: var(--mute); font-size: 12px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 10px 0; }
+  .bar button { font: inherit; font-size: 12px; border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 3px 8px; cursor: pointer; }
+  .bar button:hover { border-color: var(--ink); }
+  form { display: flex; gap: 6px; padding: 8px 10px 10px; }
+  textarea { flex: 1; resize: none; height: 74px; font: 12px Consolas, monospace; border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; }
+  form button { width: 64px; border: 0; border-radius: 8px; background: var(--ink); color: #fff; font: inherit; cursor: pointer; }
+  form button:disabled { opacity: 0.5; cursor: default; }
+  a { color: var(--ink); }
+</style>
+</head>
+<body>
+<header>
+  <span class="dot" id="dot"></span><b>Nexiy</b>
+  <div class="seg"><button id="mShort" class="on" title="Model changes as shorthand lines; no AI">Shorthand</button><button id="mAi" title="Your own AI command-line tool works this AxisVM">AI</button></div>
+  <select id="cli" title="Which AI command-line tool"></select>
+</header>
+<div id="log">
+  <p class="msg hint" id="intro">Shorthand: one model change per line, all lines one undo step. Example:<br><code>use mat=S 235 sec=IPE 300<br>beam 0,0,3 6,0,3<br>support 0,0,3 6,0,3 pinned<br>case Q<br>load Q l1 qz=-5</code><br>Ctrl+Enter runs. <a href="#" id="guide">The shorthand guide</a> · <a href="#" id="status">Connection</a></p>
+</div>
+<div class="bar">
+  <button data-q='{"tool":"query","args":{}}'>Model</button>
+  <button data-q='{"tool":"undo","args":{"steps":1}}'>Undo</button>
+  <button data-q='{"tool":"edit","args":{"analyze":"linear"}}'>Analyze</button>
+  <button data-q='{"tool":"query","args":{"scope":"results","combo":"envelope:uls"}}'>ULS envelope</button>
+  <button data-q='{"tool":"query","args":{"scope":"results","kind":"design"}}'>Design</button>
+</div>
+<form id="f"><textarea id="t" spellcheck="false" placeholder="beam 0,0,0 6,0,0 sec=IPE 300 mat=S 235"></textarea><button id="go">Run</button></form>
+<script>
+(() => {
+  // ---- host protocol (as NextraRhinoGh's assistant page): queue, drained by the host; replies by id
+  let q = [], next = 1; const wait = new Map();
+  window.__nxDrain = () => { if (!q.length) return ''; const s = encodeURIComponent(JSON.stringify(q)); q = []; return s; };
+  window.__nxReply = (id, v) => { const w = wait.get(id); if (w) { wait.delete(id); w(v); } };
+  const send = (kind, data = {}) => new Promise((res) => { const id = next++; wait.set(id, res); q.push(JSON.stringify({ ...data, id, kind })); });
+
+  const $ = (id) => document.getElementById(id);
+  const log = $('log'), t = $('t'), go = $('go'), dot = $('dot'), cliSel = $('cli');
+  let mode = 'short', running = 0;
+  const busy = (d) => { running += d; dot.classList.toggle('busy', running > 0); go.disabled = running > 0 && mode === 'ai'; };
+  const add = (cls, text) => { const p = document.createElement('p'); p.className = 'msg ' + cls; p.textContent = text; log.appendChild(p); log.scrollTop = log.scrollHeight; return p; };
+
+  async function tool(name, args, label) {
+    add('me', label || (name + ' ' + JSON.stringify(args)));
+    busy(1);
+    try { const r = await send('tool', { tool: name, args }); add('out' + (r.ok === false ? ' err' : ''), r.text || '(no text)'); }
+    finally { busy(-1); }
+  }
+
+  async function ask(prompt) {
+    const cli = cliSel.value;
+    if (!cli) { add('err', 'No AI command-line tool found (Claude Code, Codex or Gemini CLI). Install one and sign in, then reopen the panel.'); return; }
+    add('me', prompt);
+    busy(1);
+    try {
+      const start = await send('cliStart', { cli, prompt, model: '' });
+      if (start.error) { add('err', start.error); return; }
+      for (;;) {
+        await new Promise((r) => setTimeout(r, 800));
+        const p = await send('cliPoll', { run: start.id });
+        for (const e of p.events || []) {
+          if (e.kind === 'tool') add('step', '→ ' + (e.tool || 'tool') + ' ' + (e.text || ''));
+          else if (e.text && e.text.trim()) add('step', e.text.trim().slice(0, 400));
+        }
+        if (p.done) { if (p.error) add('err', p.error); else add('ai', p.final || '(done)'); break; }
+      }
+    } finally { busy(-1); }
+  }
+
+  function setMode(m) {
+    mode = m;
+    $('mShort').classList.toggle('on', m === 'short'); $('mAi').classList.toggle('on', m === 'ai');
+    cliSel.style.display = m === 'ai' ? 'block' : 'none';
+    t.placeholder = m === 'ai' ? 'Ask: a 2-bay steel frame, 6 m spans, 4 kN/m snow; check the beams' : 'beam 0,0,0 6,0,0 sec=IPE 300 mat=S 235';
+    go.textContent = m === 'ai' ? 'Ask' : 'Run';
+  }
+  $('mShort').onclick = () => setMode('short');
+  $('mAi').onclick = () => setMode('ai');
+  $('guide').onclick = (e) => { e.preventDefault(); tool('query', { scope: 'docs', filter: 'shorthand' }, 'shorthand guide'); };
+  $('status').onclick = (e) => { e.preventDefault(); send('status'); };
+  document.querySelectorAll('.bar button').forEach((b) => b.onclick = () => { const d = JSON.parse(b.dataset.q); tool(d.tool, d.args, b.textContent); });
+
+  $('f').onsubmit = (e) => {
+    e.preventDefault();
+    const text = t.value.trim();
+    if (!text) return;
+    t.value = '';
+    if (mode === 'ai') ask(text); else tool('edit', { ops: text }, text);
+  };
+  t.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.ctrlKey) { e.preventDefault(); $('f').requestSubmit(); } });
+
+  window.nexiy = { send, tool, ask };          // the page's actions, for a host or a test harness
+  send('cliDetect').then((r) => {
+    const list = r.clis || [];
+    cliSel.innerHTML = list.map((c) => `<option value="${c.id}">${c.label}</option>`).join('') || '<option value="">none installed</option>';
+  });
+  t.focus();
+})();
+</script>
+</body>
+</html>

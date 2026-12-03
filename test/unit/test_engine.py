@@ -1,0 +1,160 @@
+"""Offline unit tests of the engine's pure parts (no AxisVM, no COM calls): parsers, the ops -> shorthand translation,
+arc geometry, project memory files. Run with the setup's Python (it has comtypes, which the modules import):
+
+  %LOCALAPPDATA%\\NextraAxisVM\\venv\\Scripts\\python.exe -m unittest discover -s test/unit -v
+"""
+import math
+import os
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, "engine"))
+
+from nextra_axisvm import comkit, core, edit, memory, ops  # noqa: E402
+from nextra_axisvm.core import NxError  # noqa: E402
+
+
+class Handles(unittest.TestCase):
+    def test_parse_handle(self):
+        self.assertEqual(core.parse_handle("l3"), ("l", [3]))
+        self.assertEqual(core.parse_handle("l3-l5"), ("l", [3, 4, 5]))
+        self.assertEqual(core.parse_handle("d2-4"), ("d", [2, 3, 4]))
+        self.assertIsNone(core.parse_handle("l3-n5"))       # mixed kinds are not a range
+        self.assertIsNone(core.parse_handle("type:beam"))
+        self.assertIsNone(core.parse_handle(""))
+
+    def test_edit_handles(self):
+        self.assertEqual(edit.handles(["l1", "l4-6"], "l"), [1, 4, 5, 6])
+        self.assertIsNone(edit.handles(["l1", "d2"], "l"))
+
+    def test_ranges_round_trip(self):
+        self.assertEqual(core.ranges([1, 2, 3, 7, 9, 10], "l"), "l1-l3 l7 l9-l10")
+        ids = []
+        for t in core.ranges([1, 2, 3, 7, 9, 10], "l").split():
+            ids += core.parse_handle(t)[1]
+        self.assertEqual(ids, [1, 2, 3, 7, 9, 10])
+
+
+class Shorthand(unittest.TestCase):
+    def test_split_kv(self):
+        self.assertEqual(edit.split_kv("0,0,0 6,0,0 sec=IPE 300 mat=S 235"),
+                         (["0,0,0", "6,0,0"], {"sec": "IPE 300", "mat": "S 235"}))
+
+    def test_parse_list(self):
+        self.assertEqual(edit.parse_list("0,6,12"), [0.0, 6.0, 12.0])
+        self.assertEqual(edit.parse_list("0:6:24"), [0.0, 6.0, 12.0, 18.0, 24.0])
+        self.assertEqual(edit.parse_list("24:-6:0"), [24.0, 18.0, 12.0, 6.0, 0.0])
+        with self.assertRaises(NxError):
+            edit.parse_list("0:-6:24")
+
+    def test_repeats(self):
+        self.assertEqual(edit.repeats({}, 1.0), [(0.0, 0.0, 0.0)])
+        self.assertEqual(edit.repeats({"@": "x=0:6:12 y=0,5"}, 1.0),
+                         [(0.0, 0.0, 0.0), (6.0, 0.0, 0.0), (12.0, 0.0, 0.0), (0.0, 5.0, 0.0), (6.0, 5.0, 0.0), (12.0, 5.0, 0.0)])
+        self.assertEqual(edit.repeats({"@": "z=0,300"}, 0.001), [(0.0, 0.0, 0.0), (0.0, 0.0, 0.3)])
+
+    def test_positions(self):
+        self.assertAlmostEqual(edit._pos("0.25", 6.0, "at"), 1.5)
+        self.assertAlmostEqual(edit._pos("2.4m", 6.0, "at"), 2.4)
+        with self.assertRaises(NxError):
+            edit._pos("7m", 6.0, "at")
+
+
+class Ops(unittest.TestCase):
+    """Every ops function becomes exactly one shorthand line (live equality with edit is a regress step)."""
+
+    def test_to_lines(self):
+        calls = [
+            {"fn": "beam", "args": {"points": [[0, 0, 3], [6, 0, 3]], "sec": "IPE 300", "mat": "S 235"}},
+            {"fn": "line_load", "targets": ["$1"], "args": {"case": "Q", "qz": -5}},
+            {"fn": "member_point_load", "targets": ["l1"], "args": {"case": "Q", "at": 0.5, "fz": -10}},
+            {"fn": "partial_load", "targets": ["l1"], "args": {"case": "Q", "qz": -2, "qz_end": -6, "from": 0.25, "to": 0.75}},
+            {"fn": "arc", "args": {"points": [[0, 0, 0], [3, 0, 1.5], [6, 0, 0]], "sec": "IPE 300", "mat": "S 235"}},
+            {"fn": "copy", "targets": ["l1-l4", "d1"], "args": {"dx": 6, "copies": 3}},
+            {"fn": "mirror", "targets": ["l1"], "args": {"plane": "y=-3"}},
+            {"fn": "move", "targets": ["n7"], "args": {"dz": 0.5}},
+            {"fn": "design", "targets": ["l1-l4"], "args": {"material": "timber", "kz": 0.7, "braced": True}},
+            {"fn": "auto_combinations", "args": {"kinds": ["uls", "sls"]}},
+            {"fn": "panel", "targets": ["l1-l4"]},
+            {"fn": "panel_load", "args": {"case": "Q", "panel": 1, "pz": -5}},
+            {"fn": "rigid", "targets": ["l3"]},
+        ]
+        self.assertEqual(ops.to_lines(calls), [
+            "beam 0,0,3 6,0,3 sec=IPE 300 mat=S 235",
+            "load Q $1 qz=-5",
+            "load Q l1 at=0.5 fz=-10",
+            "load Q l1 from=0.25 to=0.75 qz=-2..-6",
+            "arc 0,0,0 3,0,1.5 6,0,0 sec=IPE 300 mat=S 235",
+            "copy l1-l4 d1 dx=6 n=3",
+            "mirror l1 y=-3",
+            "move n7 dz=0.5",
+            "design timber l1-l4 kz=0.7 braced",
+            "combo auto uls sls",
+            "panel l1-l4",
+            "load Q p1 pz=-5",
+            "rigid l3",
+        ])
+
+    def test_bad_args(self):
+        with self.assertRaises(NxError):
+            ops.to_lines([{"fn": "mirror", "targets": ["l1"], "args": {"plane": "w=3"}}])
+        with self.assertRaises(NxError):
+            ops.to_lines([{"fn": "arc", "args": {"points": [[0, 0, 0], [6, 0, 0]]}}])
+
+    def test_every_word_has_an_op(self):
+        names = {o.name for o in ops.MENU}
+        for w in ("beam", "column", "rib", "truss", "slab", "wall", "shell", "membrane", "support", "release", "set", "case",
+                  "combo", "select", "delete", "intersect", "arc", "move", "copy", "mirror", "design", "panel", "rigid"):
+            self.assertIn(w, names)
+
+
+class Arcs(unittest.TestCase):
+    def test_arc_data(self):
+        c, n, sweep = comkit.arc_data((0, 0, 0), (3, 0, 1.5), (6, 0, 0))
+        R = math.dist((0, 0, 0), c)
+        self.assertAlmostEqual(R, 3.75)
+        self.assertAlmostEqual(R * sweep, 6.9547, places=4)      # the arc length AxisVM reports
+        self.assertIsNone(comkit.arc_data((0, 0, 0), (1, 0, 0), (2, 0, 0)))
+
+    def test_rotate_midpoint(self):
+        c, n, sweep = comkit.arc_data((0, 0, 0), (3, 0, 1.5), (6, 0, 0))
+        u = [a - b for a, b in zip((0, 0, 0), c)]
+        mid = [c[i] + v for i, v in enumerate(comkit._rotate(u, n, sweep / 2))]
+        for a, b in zip(mid, (3, 0, 1.5)):
+            self.assertAlmostEqual(a, b)
+
+
+class ProjectMemory(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self._ud = memory.user_dir
+        memory.user_dir = lambda: self.tmp
+
+    def tearDown(self):
+        memory.user_dir = self._ud
+
+    def test_note_sections_and_follow(self):
+        f = os.path.join(self.tmp, "Hall A.axs")
+        memory.project_save(f, "assumptions", "EN 1990, CC2")
+        memory.project_save(f, "Decisions", "beams IPE 300")
+        memory.project_save(f, "Assumptions", "service class 1", replace=True)
+        t = memory.project_text(f)
+        self.assertIn("## Assumptions\n- service class 1", t)
+        self.assertNotIn("CC2", t)
+        self.assertRegex(t, r"- beams IPE 300 \(\d{4}-\d\d-\d\d\)")
+        self.assertLess(t.index("## Assumptions"), t.index("## Decisions"))
+        g = os.path.join(self.tmp, "Hall B.axs")
+        self.assertIn("copied", memory.project_follow(f, g))
+        self.assertIn("IPE 300", memory.project_text(g))
+        with self.assertRaises(NxError):
+            memory.project_save(f, "Colours", "red")
+
+    def test_distinct_files_distinct_notes(self):
+        self.assertNotEqual(memory.project_path(os.path.join(self.tmp, "a", "Model.axs")),
+                            memory.project_path(os.path.join(self.tmp, "b", "Model.axs")))
+
+
+if __name__ == "__main__":
+    unittest.main()

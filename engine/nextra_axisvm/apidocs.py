@@ -19,10 +19,10 @@ VT = {2: "short", 3: "long", 4: "float", 5: "double", 6: "currency", 7: "date", 
       10: "error", 11: "bool", 12: "variant", 13: "IUnknown", 16: "int8", 17: "byte", 18: "word", 19: "dword",
       20: "int64", 21: "uint64", 22: "int", 23: "uint", 24: "void", 25: "HRESULT"}
 _index = None
+_index_path = None
 
 
 def _tdesc(info, td):
-    import comtypes.typeinfo as ti
     vt = td.vt
     if vt == 26:   # VT_PTR
         return _tdesc(info, td._.lptdesc[0])
@@ -36,10 +36,10 @@ def _tdesc(info, td):
     return VT.get(vt, "vt%d" % vt)
 
 
-def _build():
-    import comtypes.gen.AxisVM as g
+def _build(path):
     import comtypes.typeinfo as ti
-    tlib = ti.LoadTypeLibEx(g.typelib_path)
+    from . import conn
+    tlib = conn.load_typelib(path)
     la = tlib.GetLibAttr()
     ver = "%d.%d" % (la.wMajorVerNum, la.wMinorVerNum)
     idx = {"version": ver, "interfaces": {}, "records": {}, "enums": {}}
@@ -105,20 +105,22 @@ def _build():
 
 
 def index():
-    global _index
-    if _index is not None:
-        return _index
+    global _index, _index_path
     try:
-        import comtypes.gen.AxisVM as g
-        stamp = "%s-%d" % (os.path.basename(g.typelib_path), int(os.path.getmtime(g.typelib_path)))
+        from . import conn
+        path = conn.typelib_path()
+        if _index is not None and path == _index_path:
+            return _index
+        stamp = "%s-%d" % (os.path.basename(path), int(os.path.getmtime(path)))
     except Exception as e:
         raise NxError("AxisVM type library not available (%s)" % e, "install AxisVM and run Setup.bat")
     cache = os.path.join(LOCALDIR, "api-%s.json" % re.sub(r"[^\w\-]", "_", stamp))
     if os.path.exists(cache):
         with open(cache, encoding="utf-8") as f:
             _index = json.load(f)
+        _index_path = path
         return _index
-    _index = _build()
+    _index, _index_path = _build(path), path
     os.makedirs(LOCALDIR, exist_ok=True)
     with open(cache, "w", encoding="utf-8") as f:
         json.dump(_index, f)
@@ -131,15 +133,112 @@ def enum_constants():
             yield n, v
 
 
+GENERIC = {"add", "new", "delete", "count", "item", "remove", "clear"}
+
+
+def _sing(w):
+    return w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith(("ss", "is", "us")) else w
+
+
 def _words(s):
-    return [w for w in re.split(r"[^a-z0-9]+", re.sub(r"([a-z])([A-Z])", r"\1 \2", s).lower()) if w]
+    """'IAxisVMLines' -> ['line'], 'AddFromCatalog' -> ['add', 'from', 'catalog'] (prefix dropped, singular)."""
+    s = re.sub(r"^IAxisVM", "", s)
+    s = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1 \2", re.sub(r"([a-z])([A-Z])", r"\1 \2", s))
+    return [_sing(w) for w in re.split(r"[^a-z0-9]+", s.lower()) if w]
 
 
-def search(q, limit=25):
+# API families (2026-12-03): every AxisVM COM interface in one family, with what Nextra already does for it, so an AI
+# can see the whole surface by area and pick the cheapest route. Interfaces not listed fall into 'other'.
+FAMILIES = [
+    ("ui", "AxisVM window, views, display, layers, grids, workplanes, settings, colour legend, selection",
+     "Application Window Windows Settings ColorLegend Layers Workplanes StructuralGrid StructuralGrids Dimensions "
+     "MathTexts Renamer Attachments",
+     "view {target:'axisvm'} (screenshot) · view (tagged drawing) · edit {ops:'select …'} · query {scope:'status'} · else run"),
+    ("documentation", "reports and the drawings library", "Reports DrawingsLibrary", "run"),
+    ("geometry", "nodes, lines, arcs, surfaces/domains, holes, members, storeys, references, logical parts",
+     "Nodes Lines Lines3d Line Line2d Polygon2d Polygon2dList Surfaces Surface Domains Domain References Storeys "
+     "LogicalParts ObjectCreator Members Member VirtualBeams",
+     "edit {ops} shorthand (beam/column/slab/wall/hole/intersect/delete/set) · ops · arcs and transforms: run or Rhino import"),
+    ("elements", "materials, cross-sections, catalogues, links, rigid bodies, springs, edge connections, diaphragms, "
+     "XLAM panels, shear fields", "Materials Material CrossSections CrossSection CrossSectionEditor CrossSectionTables "
+     "CrossSectionTable Catalog Sections CustomParts CustomPartFolder RigidBodies LinkElements EdgeConnections Diaphragm "
+     "SpringParams SpringParam XLAMpanels ShearFields ShearField Attributes",
+     "shorthand sec= mat= axis= · query {scope:'catalog'} · links/rigid/springs/edge hinges: run or Rhino import"),
+    ("supports", "nodal, line, surface and domain supports", "Supports NodalSupports NodalSupport LineSupports LineSupport "
+     "SurfaceSupports SurfaceSupport DomainSupports DomainSupport DomainsSupports MembersSupports NodesSupports",
+     "shorthand support (nodal, line) · surface/domain supports: run"),
+    ("loads", "load cases, groups, combinations, loads, load panels, moving, wind, seismic, dynamic, stages",
+     "Loads LoadCases LoadGroups LoadGroup LoadCombinations CriticalGroupCombinations LoadPanels LoadPanel MovingLoads "
+     "MovingLoadOnBeam MovingLoadOnDomain WindLoad WindSubStructure DynamicLoadFunctions TimeIncrementFunctions "
+     "IncrementFunctions Spectrum SeismicStoreys Stages",
+     "shorthand case/load/group/combo/combo auto (nodal, line, partial, trapezoidal, point-on-member, area, temperature) · "
+     "moving/wind/seismic/dynamic: run"),
+    ("analysis", "linear, nonlinear, vibration, buckling, pushover; models and tasks",
+     "Calculation Models Model Task PushoverHingeFunctions",
+     "edit {analyze:'linear'|'vibration'|'buckling', analysis_case} (frequencies / critical load factors in the reply) · nonlinear, dynamic, pushover: run (27: NonLinearAnalysis_V27)"),
+    ("results", "displacements, forces, stresses, strains, envelopes, critical combinations, dynamic results",
+     "Results Displacements VerticalDisplacements Forces Stresses Strains Envelopes Velocity Acceleration ResultTreeIterator",
+     "query {scope:'results'} (summary, displacements, reactions, member and surface forces) · view {result:…} · "
+     "envelopes/stresses: run (27 adds Envelope*/Critical*_V27 for surface and support forces)"),
+    ("design", "steel, timber and RC design, reinforcement, crack width, shear capacity, section optimisation",
+     "SteelDesignMembers SteelDesignResults TimberDesignMembers TimberDesignResults RCBeamDesign RCBeamDesignMembers "
+     "RCBeamDesignResults RCColumnChecking ColumnRebars ActualReinforcement CalculatedReinforcement ReinforcementCheck "
+     "CrackWidth CalcCrackWidth ShearCapacity RebarSteelGrades CrossSectionOptimization",
+     "run (27 adds RC beam design interfaces) · workflow: define design members, run the check, read utilisation"),
+]
+
+
+def _family_of(iname):
+    base = re.sub(r"^IAxisVM", "", iname)
+    base = re.sub(r"Events$", "", base)
+    for name, _, ifaces, _ in FAMILIES:
+        if base in ifaces.split():
+            return name
+    return "other"
+
+
+def families(idx, which=None):
+    I = idx["interfaces"]
+    groups = {}
+    for iname in I:
+        if iname.endswith("Events"):
+            continue
+        groups.setdefault(_family_of(iname), []).append(iname)
+    newer = lambda mem: sum(1 for m in mem if re.search(r"_V(2\d)$", m))
+    if not which:
+        out = ["AxisVM COM API by family (type library %s). Nextra's own route first; the rest through run:" % idx["version"]]
+        for name, desc, _, route in FAMILIES + [("other", "everything else", "", "run")]:
+            ifs = groups.get(name, [])
+            if not ifs:
+                continue
+            nm = sum(len(I[i]) for i in ifs)
+            nv = sum(newer(I[i]) for i in ifs)
+            out.append("- %s: %s. %d interfaces, %d members%s. Nextra: %s" % (
+                name, desc, len(ifs), nm, " (%d of them _V2x, newest)" % nv if nv else "", route))
+        out.append("one family: query {scope:'api', filter:'family:design'} · an interface: filter:'IAxisVMSteelDesignResults'")
+        return "\n".join(out)
+    fam = next((f for f in FAMILIES if f[0] == which), None)
+    if which != "other" and not fam:
+        raise NxError("family '%s' unknown" % which, "families: " + " ".join(f[0] for f in FAMILIES) + " other")
+    out = ["family %s (type library %s)%s" % (which, idx["version"], (": " + fam[1] + "\nNextra: " + fam[3]) if fam else "")]
+    for iname in sorted(groups.get(which, [])):
+        mem = I[iname]
+        nv = [m for m in mem if re.search(r"_V(2\d)$", m)]
+        out.append("- %s (%d members%s): %s" % (iname, len(mem), "; newest: " + trunc(", ".join(sorted(nv)), 160) if nv else "",
+                                                trunc(", ".join(sorted(m for m in mem if m not in nv)), 220)))
+    out.append("members: query {scope:'api', filter:'<Interface>'} · signature: filter:'<Interface>.<Member>'")
+    return "\n".join(out)
+
+
+def search(q, limit=12):
     idx = index()
     q = q.strip()
     out = []
     I, R, E = idx["interfaces"], idx["records"], idx["enums"]
+    if q.lower() in ("families", "family", "overview"):
+        return families(idx)
+    if q.lower().startswith("family:"):
+        return families(idx, q.split(":", 1)[1].strip().lower())
     if "." in q and " " not in q:
         iname, m = q.split(".", 1)
         iname = _fix_iface(iname, I)
@@ -169,15 +268,21 @@ def search(q, limit=25):
                 return "%s = %s (enum %s: %s)" % (n, v, en, ", ".join("%s=%s" % (a, b) for a, b in vals[:30]))
     # ranked free-text search over member names, interfaces, records, enums
     qw = _words(q)
+    qs = set(qw)
     scored = []
     for iname, mem in I.items():
         iw = set(_words(iname))
         for m, sigs in mem.items():
             mw = set(_words(m))
             s = sum(3 if w in mw else 2 if w in iw else (1 if any(w in x for x in mw) else 0) for w in qw)
-            if s and any(w in mw or any(w in x for x in mw) for w in qw):
-                s -= 0.5 * bool(re.search(r"_V\d+$|_vb$", m)) + 0.1 * len(mw)
-                scored.append((s, "%s.%s" % (iname, (sigs or [m])[-1])))
+            hit = any(w in mw or any(w in x for x in mw) for w in qw)
+            named = qs <= (iw | mw)          # every word is in the interface or member name ('load group' -> LoadGroups.Add)
+            if not s or not (hit or (named and mw & GENERIC)):
+                continue
+            if named:
+                s += 1 + bool(mw & GENERIC and iw <= (qs | mw))   # 'add line' -> exactly Lines.Add
+            s -= 0.5 * bool(re.search(r"_V\d+$|_vb$", m)) + 0.1 * len(mw)
+            scored.append((s, "%s.%s" % (iname, (sigs or [m])[-1])))
     for rname, f in R.items():
         s = sum(2 for w in qw if w in set(_words(rname)))
         if s:

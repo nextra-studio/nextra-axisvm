@@ -36,6 +36,34 @@ namespace NextraAxisVM
             catch (Exception ex) { return Json.Error(ex); }
         }
 
+        /// <summary>Shows Nexiy's panel and figure on AxisVM's window, as the Nextra toolbar button does (an AI client
+        /// can put the panel up for the person). Returns {"ok":true,"shown":true|false}.</summary>
+        public string ShowPanel()
+        {
+            try
+            {
+                // window work belongs on AxisVM's UI thread (WebView2 needs it); a COM call may arrive on another one
+                var ui = NextraAxisVMAddon.Ui;
+                if (ui != null && ui.IsHandleCreated && ui.InvokeRequired) return (string)ui.Invoke((Func<string>)ShowPanelHere);
+                return ShowPanelHere();
+            }
+            catch (Exception ex) { return Json.Error(ex); }
+        }
+
+        string ShowPanelHere()
+        {
+            try
+            {
+                var main = NextraAxisVMAddon.MainHandle;
+                if (main == IntPtr.Zero) main = System.Diagnostics.Process.GetCurrentProcess().MainWindowHandle;
+                string why = Assistant.PanelHost.IsShown ? null : Assistant.PanelHost.Toggle(main, true);
+                Assistant.NexiyFigure.ShowOn(main);
+                return "{\"ok\": " + (why == null ? "true" : "false") + ", \"shown\": " + (Assistant.PanelHost.IsShown ? "true" : "false")
+                       + (why == null ? "" : ", \"error\": " + Json.Str(why)) + "}";
+            }
+            catch (Exception ex) { return Json.Error(ex); }
+        }
+
         /// <summary>Builds the model from a Rhino AxisBridge export (schema 2 JSON). options: JSON
         /// {"length":"m|mm|cm","force":"kN|N","tol_mm":1,"dry_run":false,"auto_intersect":true}. Returns a JSON report.</summary>
         public string RhinoImport(string jsonPath, string optionsJson)
