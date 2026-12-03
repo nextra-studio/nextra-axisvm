@@ -221,11 +221,30 @@ namespace NextraAxisVM.Assistant
                         { "cliModel", AssistantSettings.Get("cli_model", "") },
                         { "transcribe", AssistantSettings.Get("transcribe", "off") },
                         { "transcribeModel", AssistantSettings.Get("transcribe_model", "") },
+                        { "nexiyLevel", NexiyFigure.Level }, { "nexiySize", NexiyFigure.SizeIndex }, { "nexiySpeed", NexiyFigure.SpeedIndex },
                         { "keys", KeyStore.Saved() },
                         { "hints", KeyStore.Hints() },
                         { "providers", KeyStore.Providers.Select(p => (object)new Dictionary<string, object> { { "id", p }, { "label", KeyStore.Label(p) } }).ToArray() },
                     });
                     break;
+                case "nexiySet":
+                {
+                    // Nexiy's liveliness / size / speed (Settings > Nexiy); on the UI thread, a new size rebuilds the figure
+                    object lv, sz, sp;
+                    m.TryGetValue("level", out lv); m.TryGetValue("size", out sz); m.TryGetValue("speed", out sp);
+                    BeginInvoke((Action)(() =>
+                    {
+                        try
+                        {
+                            if (lv != null) NexiyFigure.SetLevel(Convert.ToInt32(lv));
+                            if (sp != null) NexiyFigure.SetSpeed(Convert.ToInt32(sp));
+                            if (sz != null) NexiyFigure.SetSize(Convert.ToInt32(sz));
+                        }
+                        catch { }
+                    }));
+                    Reply(id, new Dictionary<string, object>());
+                    break;
+                }
                 case "assistantSet":
                     foreach (var k in AssistantSettings.Keys)
                         if (m.ContainsKey(k) && m[k] is string) AssistantSettings.Set(k, (string)m[k]);

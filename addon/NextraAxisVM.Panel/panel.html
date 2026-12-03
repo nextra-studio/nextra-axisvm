@@ -117,6 +117,15 @@
   .md hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
   .md math { font-size: 1.08em; } .md math[display="block"] { margin: 5px 0; }
   .md .lnk { text-decoration: underline; }
+  .row { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; flex-wrap: wrap; }
+  .row small { color: var(--mute); font-size: 10.5px; }
+  details.how { margin: 2px 0 8px; font-size: 11px; } details.how summary { cursor: pointer; color: var(--mute); }
+  .step { margin: 5px 0 0; } .step b { display: block; font-size: 11.5px; }
+  .cmd { display: flex; align-items: center; gap: 5px; margin: 2px 0; } .cmd span { width: 52px; color: var(--mute); flex: none; }
+  .cmd code { font: 10.5px Consolas, monospace; background: var(--bg); border-radius: 4px; padding: 1px 4px; }
+  .lnk2 { border: 0; background: none; padding: 0; color: var(--ink); text-decoration: underline; cursor: pointer; font-size: 10.5px; }
+  .slide { display: grid; grid-template-columns: 96px 1fr 70px; gap: 6px; align-items: center; margin: 0 0 8px; }
+  .slide label { color: var(--mute); font-size: 11.5px; } .slide output { font-size: 11px; font-weight: 600; } .slide input { accent-color: var(--ink); }
   .sep { border: 0; border-top: 1px solid var(--line); margin: 8px 0; }
 </style>
 </head>
@@ -175,13 +184,16 @@
     <div><span>Quick decides</span><span id="uQuick"></span></div>
     <div><span>Speech</span><span id="uVoice"></span></div>
     <div><span>Shorthand</span><span id="uShort"></span></div>
+    <div><span>Nexiy</span><span id="uNexiy"></span></div>
   </div>
   <div class="tabs">
-    <button data-tab="conn" class="on">Connection</button><button data-tab="voice">Voice</button><button data-tab="cmd">Command line</button>
+    <button data-tab="conn" class="on">Connection</button><button data-tab="voice">Voice</button><button data-tab="cmd">Command line</button><button data-tab="nexiy">Nexiy</button>
   </div>
   <div class="pane on" id="p-conn">
     <div class="field"><label>LLM mode uses</label><select id="cliSel"></select></div>
-    <div class="hint">Your own CLI, signed in with your own plan.</div>
+    <div class="field"><label>CLI model</label><input id="cliModel" placeholder="the CLI's default model"></div>
+    <div class="row"><button class="btn" id="cliTest">Test</button><button class="lnk2" id="cliAgain">Look for CLIs again</button><small id="cliRes">Your own CLI, signed in with your own plan.</small></div>
+    <details class="how" id="cliHow"><summary>How to install and sign in</summary><div id="cliSteps"></div></details>
     <div id="qRow" hidden><div class="field"><label>Quick decides with</label><select id="qProv"><option value="openai">OpenAI (gpt-6-luna)</option><option value="gemini">Gemini (gemini-decision-1)</option><option value="jev">Jev</option></select></div>
     <div class="hint" id="qHint">Needs that provider's key below.</div></div>
     <hr class="sep">
@@ -192,6 +204,12 @@
     <div class="field"><label>Speech to text</label><select id="vProv"><option value="off">off</option><option value="openai">OpenAI</option><option value="gemini">Gemini</option></select></div>
     <div class="field"><label>Model</label><input id="vModel" placeholder="default"></div>
     <div class="hint" title="Default models: gpt-transcribe (OpenAI), gemini-3.5-transcribe (Gemini). 60 s at most.">Click the mic, speak, click again. Nothing is sent until you press Send.</div>
+  </div>
+  <div class="pane" id="p-nexiy">
+    <div class="slide"><label>Liveliness</label><input type="range" min="0" max="3" step="1" id="nxLevel"><output id="nxLevelName"></output></div>
+    <div class="hint" id="nxLevelHint"></div>
+    <div class="slide"><label>Size</label><input type="range" min="0" max="2" step="1" id="nxSize"><output id="nxSizeName"></output></div>
+    <div class="slide"><label>Speed</label><input type="range" min="0" max="2" step="1" id="nxSpeed"><output id="nxSpeedName"></output></div>
   </div>
   <div class="pane" id="p-cmd">
     <div class="field"><label>Shorthand</label><div class="seg"><button id="shOn">On</button><button id="shOff">Off</button></div></div>
@@ -597,6 +615,7 @@
     const v = settings.transcribe || 'off';
     $('uVoice').textContent = v === 'off' ? 'off' : (v === 'gemini' ? 'Gemini' : 'OpenAI') + ' · ' + (settings.transcribeModel || (v === 'gemini' ? 'gemini-3.5-transcribe' : 'gpt-transcribe'));
     $('uShort').textContent = shorthand ? 'on' : 'off';
+    $('uNexiy').textContent = NX.level[settings.nexiyLevel ?? 2] + ' · ' + NX.size[settings.nexiySize ?? 1].toLowerCase() + ' · ' + NX.speed[settings.nexiySpeed ?? 1].toLowerCase();
     $('shOn').classList.toggle('on', shorthand); $('shOff').classList.toggle('on', !shorthand);
   }
   function renderKeys() {
@@ -630,10 +649,60 @@
     $('cliSel').value = cliId();
     $('vProv').value = settings.transcribe || 'off';
     $('vModel').value = settings.transcribeModel || '';
+    $('cliModel').value = settings.cliModel || '';
+    $('cliHow').open = !clis.length; renderCliSteps();
+    for (const k of ['Level', 'Size', 'Speed']) { $('nx' + k).value = String(settings['nexiy' + k] ?? (k === 'Level' ? 2 : 1)); }
+    showNx();
     renderKeys(); inUse();
   }
   $('qProv').onchange = async () => { await send('assistantSet', { decider: $('qProv').value }); settings.decider = $('qProv').value; inUse(); };
-  $('cliSel').onchange = async () => { await send('assistantSet', { cli: $('cliSel').value }); settings.cli = $('cliSel').value; inUse(); };
+  $('cliSel').onchange = async () => { await send('assistantSet', { cli: $('cliSel').value }); settings.cli = $('cliSel').value; $('cliRes').textContent = ''; inUse(); };
+  $('cliModel').onchange = async () => { const v = $('cliModel').value.trim(); await send('assistantSet', { cli_model: v }); settings.cliModel = v; };
+  // CLI: how to get each one going, and a test of the picked one (installed is not the same as signed in), as in NextraRhinoGh
+  const CLI_SETUP = {
+    claude: ['Claude Code', 'npm install -g @anthropic-ai/claude-code', 'claude', 'run it once and sign in with your Claude account'],
+    codex: ['Codex (OpenAI)', 'npm install -g @openai/codex', 'codex login', 'sign in with your ChatGPT account'],
+    gemini: ['Gemini CLI', 'npm install -g @google/gemini-cli', 'gemini', 'run it once and choose "Sign in with Google"'],
+  };
+  function renderCliSteps() {
+    const box = $('cliSteps'); box.innerHTML = '';
+    for (const [id, [name, inst, login, note]] of Object.entries(CLI_SETUP)) {
+      const st = el('div', 'step'); st.appendChild(el('b', null, name + (clis.some((c) => c.id === id) ? ' (installed)' : '')));
+      for (const [lab, cmd] of [['Install', inst], ['Sign in', login]]) {
+        const line = el('div', 'cmd'); line.appendChild(el('span', null, lab)); line.appendChild(el('code', null, cmd));
+        const cp = el('button', 'lnk2', 'Copy'); cp.onclick = async () => { try { await navigator.clipboard.writeText(cmd); cp.textContent = 'Copied'; } catch (e) { cp.textContent = 'select it'; } setTimeout(() => (cp.textContent = 'Copy'), 1500); };
+        line.appendChild(cp); st.appendChild(line);
+      }
+      st.appendChild(el('div', 'hint', note + ' (needs Node.js from nodejs.org).')); box.appendChild(st);
+    }
+  }
+  $('cliAgain').onclick = async () => { $('cliRes').textContent = 'Looking…'; const c = await send('cliDetect'); clis = c.clis || []; await loadSettings(); $('cliRes').textContent = clis.length ? 'Found: ' + clis.map((x) => x.label).join(', ') : 'No CLI found.'; };
+  $('cliTest').onclick = async () => {
+    const cli = cliId(), b = $('cliTest'), res = $('cliRes');
+    if (!cli) { res.textContent = 'No CLI found: install one (below).'; $('cliHow').open = true; return; }
+    b.disabled = true; res.textContent = 'Asking ' + cliLabel() + '…';
+    const t0 = Date.now();
+    try {
+      const st = await send('cliStart', { cli, prompt: 'Reply with the single word OK. Do not use any tool.', model: settings.cliModel || '' });
+      if (st.error) { res.textContent = st.error; return; }
+      let p = {};
+      while (Date.now() - t0 < 90000) { await new Promise((r) => setTimeout(r, 700)); p = await send('cliPoll', { run: st.id }); if (p.done) break; }
+      if (!p.done) { send('cliCancel', { run: st.id }); res.textContent = cliLabel() + ' did not answer within 90 s. Run it once in a terminal: it may wait for a sign-in.'; return; }
+      res.textContent = p.error ? (/sign|login|auth|credential|401/i.test(p.error) ? cliLabel() + ' is not signed in: run ' + (CLI_SETUP[cli] || [])[2] + ' in a terminal. ' : '') + p.error.slice(0, 200)
+        : cliLabel() + ' works: it answered "' + String(p.final || '').trim().slice(0, 30) + '" in ' + secs(t0) + '.';
+    } finally { b.disabled = false; }
+  };
+  // Nexiy: liveliness, size, speed (as NextraRhinoGh's Settings > Nexiy)
+  const NX = { level: ['Calm', 'Lively', 'Playful', 'Chaos'], size: ['Small', 'Normal', 'Large'], speed: ['Slow', 'Normal', 'Lively'],
+    hint: ['Never moves; blinks only.', 'Little acts in place: snacks, stretches, a wave.', 'Roams and dances while work runs; snacks and routines when idle.', 'Runs all over AxisVM, even when idle now and then.'] };
+  function showNx() {
+    $('nxLevelName').textContent = NX.level[+$('nxLevel').value]; $('nxLevelHint').textContent = NX.hint[+$('nxLevel').value];
+    $('nxSizeName').textContent = NX.size[+$('nxSize').value]; $('nxSpeedName').textContent = NX.speed[+$('nxSpeed').value];
+  }
+  for (const [k, key] of [['Level', 'level'], ['Size', 'size'], ['Speed', 'speed']]) {
+    $('nx' + k).oninput = showNx;
+    $('nx' + k).onchange = () => { const v = +$('nx' + k).value; settings['nexiy' + k] = v; send('nexiySet', { [key]: v }); inUse(); };
+  }
   const saveVoice = async () => { await send('assistantSet', { transcribe: $('vProv').value, transcribe_model: $('vModel').value.trim() }); settings.transcribe = $('vProv').value; settings.transcribeModel = $('vModel').value.trim(); inUse(); };
   $('vProv').onchange = saveVoice; $('vModel').onchange = saveVoice;
   async function setShorthand(on) {

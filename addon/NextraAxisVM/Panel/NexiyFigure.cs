@@ -26,9 +26,50 @@ namespace NextraAxisVM.Assistant
     {
         enum Act { None, Blink, Hop, Shake, Look, Stretch, Eat, Drink, Jump, Flip, Wave, Party, Cry, Moves, Onigiri }
 
-        /// <summary>NextraRhinoGh's liveliness: AxisVM's Nexiy roams while work runs, which is RhinoGh's Playful (2):
-        /// wilder routines, an idle act every 10 to 20 s, dancing along the path.</summary>
-        const int Level = 2;
+        /// <summary>NextraRhinoGh's settings, chosen in the panel (Settings > Nexiy), kept in %APPDATA%\NextraAxisVM\nexiy-prefs.txt:
+        /// liveliness 0 Calm (blinks only, never moves), 1 Lively (little acts in place), 2 Playful (roams and dances while
+        /// work runs; the default), 3 Chaos (runs all over AxisVM's window, now and then even when idle); size 0 small,
+        /// 1 normal, 2 large; speed 0 slow, 1 normal, 2 lively.</summary>
+        public static int Level { get { return Prefs()[0]; } }
+        public static int SizeIndex { get { return Prefs()[1]; } }
+        public static int SpeedIndex { get { return Prefs()[2]; } }
+        static int[] _prefs;
+        static string PrefsFile { get { return Path.Combine(Publisher.AppDir, "nexiy-prefs.txt"); } }
+        static int[] Prefs()
+        {
+            if (_prefs != null) return _prefs;
+            var p = new[] { 2, 1, 1 };
+            try
+            {
+                if (File.Exists(PrefsFile))
+                {
+                    var f = File.ReadAllText(PrefsFile).Split(new[] { ' ', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
+                    for (int i = 0; i < f.Length && i < 3; i++) { int v; if (int.TryParse(f[i], out v)) p[i] = Math.Max(0, Math.Min(i == 0 ? 3 : 2, v)); }
+                }
+            }
+            catch { }
+            return _prefs = p;
+        }
+        static void SavePrefs(int[] p)
+        {
+            _prefs = p;
+            try { Directory.CreateDirectory(Publisher.AppDir); File.WriteAllText(PrefsFile, p[0] + " " + p[1] + " " + p[2]); } catch { }
+        }
+        /// <summary>Panel settings (UI thread). A new size rebuilds the figure in place.</summary>
+        public static void SetLevel(int v) { var p = (int[])Prefs().Clone(); p[0] = Math.Max(0, Math.Min(3, v)); SavePrefs(p); if (_instance != null && !_instance.IsDisposed) _instance.Play(Act.Hop); }
+        public static void SetSpeed(int v) { var p = (int[])Prefs().Clone(); p[2] = Math.Max(0, Math.Min(2, v)); SavePrefs(p); }
+        public static void SetSize(int v)
+        {
+            var p = (int[])Prefs().Clone(); p[1] = Math.Max(0, Math.Min(2, v)); SavePrefs(p);
+            var old = _instance;
+            if (old == null || old.IsDisposed) return;
+            var main = old._main;
+            try { old._tick.Stop(); old.Close(); old.Dispose(); } catch { }
+            _instance = null;
+            ShowOn(main);
+        }
+        static double SizeScale { get { return new[] { 0.75, 1.0, 1.35 }[SizeIndex]; } }
+        static double SpeedScale { get { return new[] { 0.6, 1.0, 1.7 }[SpeedIndex]; } }
         const int IdleMs = 60, AnimMs = 40;     // follow AxisVM's window at 60 ms; ~25 fps only while something plays
 
         static NexiyFigure _instance;
@@ -55,7 +96,7 @@ namespace NextraAxisVM.Assistant
         // acts
         Act _act;
         DateTime _actStart, _nextBlink = DateTime.Now.AddSeconds(4), _nextIdle = DateTime.Now.AddSeconds(20), _nextIdleCheck;
-        DateTime _sparksUntil, _lastActivity = DateTime.Now, _markerSeen = DateTime.MinValue;
+        DateTime _sparksUntil, _lastActivity = DateTime.Now, _markerSeen = DateTime.MinValue, _runUntil = DateTime.MinValue, _nextRun = DateTime.Now.AddSeconds(30);
         Moves _moves, _dance;
         int _lastKey = -1;
         long _lastEndSeen;
@@ -128,7 +169,7 @@ namespace NextraAxisVM.Assistant
             StartPosition = FormStartPosition.Manual;
             float dpi;
             using (var g = Graphics.FromHwnd(main)) dpi = g.DpiX;
-            _size = (int)Math.Round(56 * dpi / 96f);
+            _size = (int)Math.Round(56 * dpi / 96f * SizeScale);
             // the figure as large as before (72 art units in the old 78-unit box), now in NexiyArt's 92 x 100 box
             _fig = (int)Math.Round(_size * 72 / 78f);
             _win = NexiyArt.WindowSize(_fig);
@@ -213,10 +254,13 @@ namespace NextraAxisVM.Assistant
                 if (!Visible) { Show(new OwnerHandle(_main)); _lastKey = -1; }
 
                 if (Busy(now)) { _lastBusy = now; _lastActivity = now; _burst = true; }
-                _roaming = (now - _lastBusy).TotalSeconds < 3;          // keeps going a moment after the work ends
+                // keeps going a moment after the work ends; Calm and Lively stay home; Chaos also takes a run now and then
+                if (Level >= 3 && !_down && !Asleep(now) && now > _nextRun && AxisInFront()) { _runUntil = now.AddSeconds(4 + _rnd.NextDouble() * 4); _nextRun = now.AddSeconds(25 + _rnd.NextDouble() * 35); }
+                _roaming = Level >= 2 && ((now - _lastBusy).TotalSeconds < 3 || now < _runUntil);
                 if (!_roaming && _burst) { _burst = false; React(now); }
                 int pending = Interlocked.Exchange(ref _pending, 0);
-                if (pending == 1) { _sparksUntil = now.AddSeconds(2); _lastActivity = now; Play(Act.Party); }
+                if (pending != 0 && Level == 0) { _lastActivity = now; Play(Act.Blink); }                 // Calm: never moves
+                else if (pending == 1) { _sparksUntil = now.AddSeconds(2); _lastActivity = now; Play(Act.Party); }
                 else if (pending == 2) { _lastActivity = now; Play(Act.Cry); }
                 if (_act != Act.None && (now - _actStart).TotalSeconds > ActLength) _act = Act.None;
 
@@ -245,10 +289,11 @@ namespace NextraAxisVM.Assistant
             if (_blend > 0)
             {
                 if (now > _pathUntil) NextPath(now);
-                _roamT += dt * _speed * Math.PI * 2;
+                _roamT += dt * _speed * SpeedScale * (Level >= 3 ? 1.5 : 1) * Math.PI * 2;
                 // a closed curve around a centre pulled from home towards the middle of AxisVM's window
                 double w = r.Right - r.Left, h = r.Bottom - r.Top;
-                double rx = Math.Max(_size, Math.Min(w * 0.22, 360)) * _sx, ry = Math.Max(_size, Math.Min(h * 0.22, 260)) * _sy;
+                double big = Level >= 3 ? 2.1 : 1;                                     // Chaos: all over AxisVM's window
+                double rx = Math.Max(_size, Math.Min(w * 0.22 * big, 360 * big * 1.6)) * _sx, ry = Math.Max(_size, Math.Min(h * 0.22 * big, 260 * big * 1.6)) * _sy;
                 double cx = hx - rx * 0.9, cy = hy - ry * 0.9;
                 double a = _roamT * _dir + _ph, px, py;
                 switch (_kind)
@@ -298,6 +343,7 @@ namespace NextraAxisVM.Assistant
         /// came only through the engine's marker (an AI app, the CLI) has no result here: a hop with sparks.</summary>
         void React(DateTime now)
         {
+            if (Level == 0) { Play(Act.Blink); return; }
             long end = Interlocked.Read(ref _lastEnd);
             if (end > _lastEndSeen)
             {
@@ -332,7 +378,7 @@ namespace NextraAxisVM.Assistant
             SetWindowLong(Handle, GWL_EXSTYLE, on ? ex | WS_EX_TRANSPARENT : ex & ~WS_EX_TRANSPARENT);
         }
 
-        // ---- acts (NextraRhinoGh's StatusDot, at Level 2) -----------------------------------------------------------------
+        // ---- acts (NextraRhinoGh's StatusDot, by liveliness) -----------------------------------------------------------------
 
         bool Asleep(DateTime now) { return !_roaming && _blend <= 0 && (now - _lastActivity).TotalSeconds > 120; }
 
@@ -351,9 +397,10 @@ namespace NextraAxisVM.Assistant
             bool calm = _act == Act.None && !_roaming && _blend <= 0 && !_down && !Asleep(now) && AxisInFront();
             if (!calm) return;
             if (now > _nextBlink) { _nextBlink = now.AddSeconds(3 + _rnd.NextDouble() * 4); Play(Act.Blink); }
-            else if (now > _nextIdle)
+            else if (now > _nextIdle && Level >= 1)
             {
-                _nextIdle = now.AddSeconds(10 + _rnd.NextDouble() * 10);
+                // Lively: one act every 20 to 40 s; Playful 10 to 20 s; Chaos 6 to 12 s
+                _nextIdle = Level == 1 ? now.AddSeconds(20 + _rnd.NextDouble() * 20) : Level >= 3 ? now.AddSeconds(6 + _rnd.NextDouble() * 6) : now.AddSeconds(10 + _rnd.NextDouble() * 10);
                 double pick = _rnd.NextDouble();
                 if (pick < 0.15) Play(Act.Onigiri);
                 else if (pick < 0.27) Play(Act.Eat);
