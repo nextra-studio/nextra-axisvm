@@ -99,6 +99,15 @@ See [REPORT_FINAL_2026-12-03.md](REPORT_FINAL_2026-12-03.md): what changed, the 
       Checked live in AxisVM 27: a 6 × 6 m slab with a column at its centre gives corners n1–n4, not the foot n5; undo restored it.
 - [x] The first held-out set (3 of 6) joined the tuning pool: "another bay", "columns on top", "a pinned foot" are read now.
       Tuning pool 62 of 65 (95 %, Gemini); fresh set again 26 of 28, both misses rate limits.
-- [ ] Add credits to the OpenAI key (it ran out on 2026-12-03), then re-measure Quick on OpenAI. The misses are composed requests ("another bay, same as the others", "columns on top of the
+- [x] Add credits to the OpenAI key (it ran out on 2026-12-03), then re-measure Quick on OpenAI. The misses are composed requests ("another bay, same as the others", "columns on top of the
       existing ones", "a pinned foot for the left column"). Next: a larger held-out set, written before it is run, then the gate
       (≥ 90 % held out, ≤ 1 s).
+- [x] LLM mode: the CLI model is picked from a list, not typed: Codex's own list (its models cache), Claude Code's aliases
+      (opus, sonnet, haiku) plus the Anthropic list when a key is saved, the Gemini list when a Gemini key is saved; "Other…"
+      for any other id. Changing the CLI clears the model. The panel starts in LLM mode.
+- [x] LLM mode shows the run live while it works: the CLI's thinking (Codex's reasoning summaries; Claude Code only says that it
+      thinks, it keeps the text), each tool call and what the tool answered, and the reply as it is written. The answer card
+      then replaces it, with the same steps under ▸. Checked in the harness with Codex and Claude Code.
+- [ ] ui change as api (tool and also automatic when doing api analysis tool then move the tab or so on so that user can see whats happening now.)
+- [ ] in instruction say (also allows user preference) by default if user said add 1kpa or so on then frame only exist then try to always use load panel(need to be planar tho.) insted of llm calculated point loard or so on, but if thats difficult then just use calcluated point load line load allows.
+- [ ] user can seupt but add notification function windows and mac as well so that once finish user knows or if ask back then user knows well. user should be albe to turn on off in setting as well plz.

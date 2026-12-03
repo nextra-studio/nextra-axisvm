@@ -55,6 +55,34 @@ namespace NextraAxisVM.Assistant
 
         public sealed class Reply { public int Status; public string Body; public string ContentType = "application/json"; public string RetryAfter; }
 
+        /// <summary>A provider's chat models (id, label) from its models endpoint, when a key is saved; empty otherwise.</summary>
+        public static async Task<List<string[]>> ModelList(string provider)
+        {
+            var list = new List<string[]>();
+            if (!KeyStore.Has(provider)) return list;
+            try
+            {
+                var r = await Forward(provider, "GET", "models", null).ConfigureAwait(false);
+                if (r.Status != 200) return list;
+                var j = new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 }.Deserialize<Dictionary<string, object>>(r.Body);
+                object data;
+                if (j == null || !j.TryGetValue("data", out data) || !(data is System.Collections.ArrayList)) return list;
+                foreach (var o in (System.Collections.ArrayList)data)
+                {
+                    var d = o as Dictionary<string, object>;
+                    if (d == null) continue;
+                    object idv, name;
+                    d.TryGetValue("id", out idv); d.TryGetValue("display_name", out name);
+                    var id = System.Text.RegularExpressions.Regex.Replace(idv as string ?? "", "^models/", "");
+                    if (id.Length == 0) continue;
+                    if (provider == "gemini" && (!id.StartsWith("gemini") || System.Text.RegularExpressions.Regex.IsMatch(id, "embed|tts|image|audio|live|aqa", System.Text.RegularExpressions.RegexOptions.IgnoreCase))) continue;
+                    list.Add(new[] { id, name as string ?? id });
+                }
+            }
+            catch { }
+            return list;
+        }
+
         public static async Task<Reply> Forward(string provider, string method, string path, string body, CancellationToken ct = default(CancellationToken), string beta = null)
         {
             method = (method ?? "GET").ToUpperInvariant();

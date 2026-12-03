@@ -22,7 +22,7 @@ namespace NextraAxisVM.Assistant
     /// replace the built-in one as a file (AddOns\NextraAxisVM.deps\assistant\assistant.html when it exists):
     ///   the page queues messages; this window drains the queue every 50 ms (window.__nxDrain(), URL-encoded JSON array of
     ///   JSON strings) and answers each one by id (window.__nxReply(id, json)).
-    ///   kinds: tool {tool, args} · cliDetect · cliStart {cli, prompt, model} · cliPoll {run} · cliCancel {run} · state ·
+    ///   kinds: tool {tool, args} · cliDetect · cliModels {cli} · cliStart {cli, prompt, model} · cliPoll {run} · cliCancel {run} · state ·
     ///          close · status · settings · assistantSet {mode, decider, chat, cli, cli_model, transcribe, transcribe_model} ·
     ///          keySet {provider, key} · keyRemove {provider} · ai {provider, method, path, body, beta} ·
     ///          transcribe {audio (base64), mime, provider?, model?}. The voice and key kinds are NextraRhinoGh's, unchanged.
@@ -188,6 +188,23 @@ namespace NextraAxisVM.Assistant
                 }
                 case "cliDetect":
                     Task.Run(() => Reply(id, new Dictionary<string, object> { { "clis", CliRunner.Detect(true).Keys.Select(k => (object)new Dictionary<string, object> { { "id", k }, { "label", CliRunner.Label(k) } }).ToArray() } }));
+                    break;
+                case "cliModels":
+                    Task.Run(async () =>
+                    {
+                        // the CLI's own list first, then the provider's API list when a key is saved (Claude Code: Anthropic; Gemini CLI: Gemini)
+                        string cli = Str(m, "cli");
+                        var own = CliRunner.Models(cli);
+                        var from = new List<string>();
+                        if (own.Count > 0) from.Add(cli == "codex" ? "Codex's own list" : "Claude Code's aliases");
+                        var api = cli == "claude" ? "anthropic" : cli == "gemini" ? "gemini" : null;
+                        var extra = api == null ? new List<string[]>() : await AiProxy.ModelList(api).ConfigureAwait(false);
+                        if (extra.Count > 0) from.Add(KeyStore.Label(api) + " API");
+                        var seen = new HashSet<string>();
+                        var models = own.Concat(extra).Where(x => seen.Add(x[0]))
+                            .Select(x => (object)new Dictionary<string, object> { { "id", x[0] }, { "label", x[1] } }).ToArray();
+                        Reply(id, new Dictionary<string, object> { { "models", models }, { "from", string.Join(" + ", from) } });
+                    });
                     break;
                 case "cliStart":
                     try

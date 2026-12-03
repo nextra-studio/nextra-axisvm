@@ -60,6 +60,40 @@ namespace NexiyHarness
                         }
                         return "timeout";
                     };
+                    var cliTest = Environment.GetEnvironmentVariable("NEXIY_HARNESS_CLI");
+                    if (!string.IsNullOrEmpty(cliTest))
+                    {
+                        // CLI mode check: the model lists, then one read-only request with the live feed sampled while it runs
+                        Func<string, Task<string>> call = async js =>
+                        {
+                            await eval("window.__h = null; Promise.resolve(" + js + ").then(r => window.__h = JSON.stringify(r === undefined ? null : r), e => window.__h = 'ERR ' + e)");
+                            for (int i = 0; i < 6000; i++) { await Task.Delay(50); var r = await eval("window.__h"); if (r != "null") return r; }
+                            return "timeout";
+                        };
+                        await Task.Delay(3000);     // the page's own start (settings, CLI detection)
+                        foreach (var c in new[] { "claude", "codex", "gemini" })
+                            log.AppendLine("models " + c + ": " + await call("window.nexiy.send('cliModels', {cli: '" + c + "'}).then(r => r.from + ' | ' + (r.models || []).map(m => m.id).join(', '))"));
+                        var orig = await call("window.nexiy.send('settings')");
+                        log.AppendLine("settings before: " + orig.Substring(0, Math.Min(200, orig.Length)));
+                        await call("window.nexiy.send('assistantSet', {cli: '" + cliTest + "', cli_model: ''}).then(() => window.nexiy.loadSettings())");
+                        await eval("window.__live = []; new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) if (n.parentElement && n.parentElement.classList.contains('feed')) setTimeout(() => window.__live.push(n.className + ': ' + n.textContent.slice(0, 160).split(String.fromCharCode(10)).join(' ')), 300); }).observe(document.getElementById('log'), {childList: true, subtree: true})");
+                        await eval("window.__done = false; window.nexiy.ask('Read the open AxisVM model with one nextra-axisvm query call (scope model) and tell me in one line how many nodes it has. Do not change anything.').finally(() => window.__done = true)");
+                        var seen = new System.Collections.Generic.List<string>();
+                        for (int i = 0; i < 1800 && !(await eval("String(window.__done)")).Contains("true"); i++)
+                        {
+                            await Task.Delay(200);
+                            var f = await eval("(() => { const l = document.querySelector('.card.live'); return l ? [...l.querySelectorAll('.feed > div')].map(d => d.className + ': ' + d.textContent.slice(0, 140).replace(/\n/g, ' ')).join(' || ') : ''; })()");
+                            foreach (var line in f.Trim('"').Split(new[] { " || " }, StringSplitOptions.RemoveEmptyEntries)) if (!seen.Contains(line)) { seen.Add(line); log.AppendLine("live " + line); }
+                        }
+                        await Task.Delay(500);
+                        var lv = await call("window.__live");
+                        log.AppendLine("live feed: " + lv);
+                        if (lv.Length > 6) seen.Add(lv);
+                        log.AppendLine("final: " + await eval("(() => { const c = [...document.querySelectorAll('.card')].pop(); return c ? c.textContent.slice(0, 600) : ''; })()"));
+                        await call("window.nexiy.send('assistantSet', {cli: (" + orig + ").cli || '', cli_model: (" + orig + ").cliModel || ''})");
+                        ok = seen.Count > 0;
+                        throw new OperationCanceledException("cli check done");
+                    }
                     log.AppendLine("new: " + await tool("edit", "{\"new\": true}"));
                     log.AppendLine("ops: " + await tool("edit", "{\"ops\": \"use mat=S 235 sec=IPE 300\\nbeam 0,0,0 6,0,0\\nsupport n1 xyzrx\\nsupport n2 yz\\ncase Q\\nload Q l1 qz=-5\"}"));
                     log.AppendLine("save: " + await tool("edit", "{\"save\": " + Newtonsoft(save) + "}"));
@@ -74,6 +108,7 @@ namespace NexiyHarness
                     log.AppendLine("figure shown: " + (Application.OpenForms["NexiyFigure"] != null || FigureVisible()));
                     ok = an.Contains("analysis done") && res.Contains("30");
                 }
+                catch (OperationCanceledException) { }
                 catch (Exception ex) { log.AppendLine("ERROR " + ex); }
                 var json = "{\"ok\": " + (ok ? "true" : "false") + ", \"max_ui_gap_ms\": " + Math.Round(maxGap) + ", \"ui_gap_during_analysis_ms\": " + Math.Round(analysisGap)
                            + ", \"log\": " + Newtonsoft(log.ToString()) + "}";

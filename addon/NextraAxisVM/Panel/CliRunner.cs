@@ -175,6 +175,7 @@ namespace NextraAxisVM.Assistant
             else if (cli == "codex")
             {
                 args.AddRange(new[] { "exec", "--json", "--skip-git-repo-check", "-s", "read-only", "-c", "approval_policy=\"never\"" });
+                args.Add("-c"); args.Add("model_reasoning_summary=\"auto\"");     // its thinking, as summaries the panel shows live
                 args.Add("-c"); args.Add("mcp_servers." + name + ".command=" + Toml("node"));
                 args.Add("-c"); args.Add("mcp_servers." + name + ".args=[" + string.Join(",", bargs.Select(Toml)) + "]");
                 args.Add("-c"); args.Add("mcp_servers." + name + ".default_tools_approval_mode=\"approve\"");
@@ -235,6 +236,47 @@ namespace NextraAxisVM.Assistant
             return t.Length == 0 ? null : t.Length > 400 ? t.Substring(0, 400) : t;
         }
 
+        static string Head(string s, int n) { s = (s ?? "").Trim(); return s.Length > n ? s.Substring(0, n) + "…" : s; }
+
+        /// a tool result's text: a string, or a list of {type:'text', text} parts
+        static string ResultText(object o)
+        {
+            if (o is string) return (string)o;
+            var a = o as System.Collections.ArrayList;
+            if (a == null) return o == null ? "" : Json.Serialize(o);
+            return string.Join("\n", a.Cast<object>().Select(x => Get(x, "text") as string ?? ((Get(x, "type") as string) == "image" ? "[picture]" : "")).Where(x => x.Length > 0));
+        }
+
+        /// <summary>The models a CLI offers by itself: Codex's own list (its models cache, as its /model menu), Claude Code's
+        /// aliases. (id, label) pairs; the panel adds the provider's API list when a key is saved.</summary>
+        public static List<string[]> Models(string cli)
+        {
+            var list = new List<string[]>();
+            if (cli == "codex")
+            {
+                try
+                {
+                    var home = Environment.GetEnvironmentVariable("CODEX_HOME");
+                    if (string.IsNullOrEmpty(home)) home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
+                    var f = Path.Combine(home, "models_cache.json");
+                    if (File.Exists(f))
+                    {
+                        var ms = Get(Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(f)), "models") as System.Collections.ArrayList;
+                        foreach (var m in (ms ?? new System.Collections.ArrayList()).Cast<object>()
+                                     .Where(m => (Get(m, "visibility") as string) == "list")
+                                     .OrderBy(m => Get(m, "priority") is int ? (int)Get(m, "priority") : 999))
+                            if (Get(m, "slug") is string) list.Add(new[] { (string)Get(m, "slug"), Get(m, "display_name") as string ?? (string)Get(m, "slug") });
+                    }
+                }
+                catch { }
+            }
+            else if (cli == "claude")
+            {
+                list.Add(new[] { "opus", "Opus (latest)" }); list.Add(new[] { "sonnet", "Sonnet (latest)" }); list.Add(new[] { "haiku", "Haiku (latest)" });
+            }
+            return list;
+        }
+
         static string Short(string s, int n) { s = (s ?? "").Trim(); return s.Length == 0 ? null : s.Length > n ? s.Substring(s.Length - n) : s; }
 
         static void Emit(Run r, string kind, string text, string tool = null)
@@ -274,7 +316,16 @@ namespace NextraAxisVM.Assistant
                             var ct = Get(c, "type") as string;
                             if (ct == "tool_use") Emit(r, "tool", Short(Json.Serialize(Get(c, "input")), 160), ToolName(Get(c, "name") as string));
                             else if (ct == "text") Emit(r, "text", Get(c, "text") as string);
+                            else if (ct == "thinking") Emit(r, "thinking", Get(c, "thinking") as string);
                         }
+                }
+                else if (type == "user")
+                {
+                    // what each tool answered, so the panel shows what is going on, not only the calls
+                    var content = Get(j, "message", "content") as System.Collections.ArrayList;
+                    if (content != null)
+                        foreach (var c in content)
+                            if ((Get(c, "type") as string) == "tool_result") Emit(r, "result", Head(ResultText(Get(c, "content")), 240));
                 }
                 else if (type == "result")
                 {
@@ -291,13 +342,16 @@ namespace NextraAxisVM.Assistant
                     if (t == "mcp_tool_call") Emit(r, "tool", Short(Json.Serialize(Get(it, "arguments")), 160), Get(it, "tool") as string);
                     else if (t == "agent_message") { Emit(r, "text", Get(it, "text") as string); r.Final = (Get(it, "text") as string) ?? r.Final; }
                     else if (t == "command_execution") Emit(r, "tool", Short(Get(it, "command") as string, 120), "shell (read-only)");
+                    else if (t == "reasoning") Emit(r, "thinking", Get(it, "text") as string);
                 }
                 else if (type == "turn.failed" || type == "error") r.Error = Short(line, 300);
             }
             else if (cli == "gemini")
             {
                 if (type == "tool_use") Emit(r, "tool", Short(Json.Serialize(Get(j, "parameters")), 160), ToolName(Get(j, "tool_name") as string));
-                else if (type == "message" && (Get(j, "role") as string) == "assistant") r.Final += Get(j, "content") as string;
+                else if (type == "message" && (Get(j, "role") as string) == "assistant") { r.Final += Get(j, "content") as string; Emit(r, "delta", Get(j, "content") as string); }
+                else if (type == "tool_result") Emit(r, "result", Head(ResultText(Get(j, "output")), 240));
+                else if (type == "thought" || type == "thinking") Emit(r, "thinking", (Get(j, "content") ?? Get(j, "text") ?? Get(j, "description")) as string);
                 else if (type == "result" && (Get(j, "status") as string) != "success") r.Error = Short(line, 300);
             }
         }
