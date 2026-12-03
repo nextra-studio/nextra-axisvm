@@ -69,3 +69,19 @@ covers the rest.
 ## AxisVM 27, batch operations, Nexiy in AxisVM (December 2026)
 
 See [REPORT_FINAL_2026-12-03.md](REPORT_FINAL_2026-12-03.md): what changed, the checks against hand calculations, and a measured comparison with AxisVM's own AI agent.
+
+## Nexiy's panel: user requests (2026-12-03)
+
+- [x] Slimmer panel: smaller text, slim icon-style buttons, the first explanation cut to one line (also in NextraRhinoGh)
+- [x] Replies shown as Markdown (bold, lists, tables, code), equations in LaTeX style (also in NextraRhinoGh)
+- [x] An attach button for pictures and files (DXF, IFC, AXS, PDF, CSV…), also paste and drop (also in NextraRhinoGh)
+- [ ] Nexiy's actions on the AxisVM window as in NextraRhinoGh (eating sushi, onigiri and the other routines)
+- [ ] Command line: every function the decision API has (the whole `ops` menu), not only the shorthand words
+- [ ] Command line like Rhino: type a function (e.g. `support`), see the candidates, press Enter, then step by step it asks
+      for each input and shows what to type and in which format (points `x,y,z`, elements `n1 n4`, kind `fixed|pinned|roller`,
+      numbers with their unit); Enter accepts a default, Esc cancels; the result runs as one undo step
+- [ ] Every API function reachable from the command line, with its own prompts
+- [ ] CLI settings as in NextraRhinoGh: per CLI (Claude Code, Codex, Gemini CLI) its model, whether it is installed and
+      signed in, its path and version, and a "test" button; today the panel only picks which CLI LLM mode uses
+- [ ] give info of these refactor to nextra.rhinogh as well and update or if thats better then hybrid or both consinstat style of ui and settings of connections well plz.
+- [ ] nexiy mode same as nextra.rhinogh plz caos or size or these things same and actiity.

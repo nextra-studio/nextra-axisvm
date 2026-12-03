@@ -3,7 +3,9 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows.Forms;
+using Timer = System.Windows.Forms.Timer;
 
 namespace NextraAxisVM.Assistant
 {
@@ -11,20 +13,34 @@ namespace NextraAxisVM.Assistant
     /// Nexiy standing on AxisVM's window: a small per-pixel-alpha layered window owned by AxisVM's main window (so it stays
     /// above AxisVM only, never over other programs, and hides with it). Its home is an offset from AxisVM's bottom-right
     /// corner, so it follows the window. While something works on this AxisVM (the panel, its CLI, or an AI app through the
-    /// tools: the engine's marker file instancesctivity-<pid>.txt), Nexiy roams along curved paths near its corner and
-    /// walks back home when the work ends, as in NextraRhinoGh (Playful); clicks pass through it while it roams. Click: the
-    /// panel opens or closes. Drag: a new home (remembered in %APPDATA%\NextraAxisVM\nexiy.txt). It never takes the keyboard focus.
-    /// Off by default; the first use of the toolbar button turns it on (nexiy.txt), and it then appears at start-up once
-    /// AxisVM's main window is up and no dialog is open (the licence and file-recovery dialogs come first).
+    /// tools: the engine's marker file instances\activity-&lt;pid&gt;.txt), Nexiy roams along curved paths near its corner,
+    /// dancing as it goes, and walks back home when the work ends, as in NextraRhinoGh (Playful); clicks pass through it
+    /// while it roams. The acts are NextraRhinoGh's (StatusDot.cs), drawn by NexiyArt: blinks, snack breaks (onigiri, sushi,
+    /// coffee), random routines, a party when the panel's work succeeded and tears when it failed, a hop when it appears,
+    /// asleep after two quiet minutes. Frames are drawn only while something plays.
+    /// Click: the panel opens or closes. Drag: a new home (remembered in %APPDATA%\NextraAxisVM\nexiy.txt). It never takes
+    /// the keyboard focus. Off by default; the first use of the toolbar button turns it on (nexiy.txt), and it then appears
+    /// at start-up once AxisVM's main window is up and no dialog is open (the licence and file-recovery dialogs come first).
     /// </summary>
     internal sealed class NexiyFigure : Form
     {
+        enum Act { None, Blink, Hop, Shake, Look, Stretch, Eat, Drink, Jump, Flip, Wave, Party, Cry, Moves, Onigiri }
+
+        /// <summary>NextraRhinoGh's liveliness: AxisVM's Nexiy roams while work runs, which is RhinoGh's Playful (2):
+        /// wilder routines, an idle act every 10 to 20 s, dancing along the path.</summary>
+        const int Level = 2;
+        const int IdleMs = 60, AnimMs = 40;     // follow AxisVM's window at 60 ms; ~25 fps only while something plays
+
         static NexiyFigure _instance;
+        static readonly int OwnPid = System.Diagnostics.Process.GetCurrentProcess().Id;
         readonly IntPtr _main;
-        readonly Timer _tick = new Timer { Interval = 60 };
-        readonly int _size;
-        Bitmap _art;
-        Point _home;                  // offset of the figure's top-left from AxisVM's bottom-right corner
+        readonly Timer _tick = new Timer { Interval = IdleMs };
+        readonly int _size;           // the home box (56 px at 96 dpi): nexiy.txt is the offset of its top-left
+        readonly int _fig;            // figure width in pixels (the same figure size as before the acts)
+        readonly Size _win;           // window: the figure with room for hops, confetti and props
+        readonly Point _shift;        // window top-left from the home box's top-left
+        Bitmap _frame;
+        Point _home;                  // offset of the home box's top-left from AxisVM's bottom-right corner
         bool _down, _dragged;
         Point _downAt, _downLoc;
         // roaming (as NextraRhinoGh's StatusDot): blend 0 = at home, 1 = on the path
@@ -32,9 +48,35 @@ namespace NextraAxisVM.Assistant
         double _blend, _roamT;
         int _kind;
         double _speed, _ph, _dir, _ra, _rb, _sx, _sy;
-        DateTime _pathUntil = DateTime.MinValue, _lastFrame = DateTime.Now, _lastBusy = DateTime.MinValue, _nextFileCheck = DateTime.MinValue;
-        bool _fileBusy, _clickThrough;
+        DateTime _pathUntil = DateTime.MinValue, _pathStart, _lastFrame = DateTime.Now, _lastBusy = DateTime.MinValue, _nextFileCheck = DateTime.MinValue;
+        bool _fileBusy, _markerInit, _clickThrough, _faceRight, _burst, _wasAnimating, _roaming;
+        double _lastX;
         static readonly double[][] Ratios = { new[] { 1.0, 2 }, new[] { 2.0, 3 }, new[] { 3.0, 4 }, new[] { 1.0, 3 }, new[] { 3.0, 5 }, new[] { 2.0, 5 } };
+        // acts
+        Act _act;
+        DateTime _actStart, _nextBlink = DateTime.Now.AddSeconds(4), _nextIdle = DateTime.Now.AddSeconds(20), _nextIdleCheck;
+        DateTime _sparksUntil, _lastActivity = DateTime.Now, _markerSeen = DateTime.MinValue;
+        Moves _moves, _dance;
+        int _lastKey = -1;
+        long _lastEndSeen;
+
+        // ---- what the panel's tool calls did (set from any thread by EngineWorker; read on the UI thread) ----
+        static volatile string _tool;
+        static volatile bool _lastOk;
+        static long _lastEnd;         // DateTime ticks of the last tool call that ended
+        static int _pending;          // 1 celebrate, 2 fail (Celebrate / Fail from any thread)
+
+        /// <summary>A panel tool call starts (any thread): the dance's prop follows it (glasses for reading, else the laptop).</summary>
+        public static void ToolStarted(string tool) { _tool = tool; }
+
+        /// <summary>A panel tool call ended (any thread). When the burst of work ends Nexiy parties (ok) or cries (failed).</summary>
+        public static void ToolEnded(bool ok) { _lastOk = ok; Interlocked.Exchange(ref _lastEnd, DateTime.Now.Ticks); }
+
+        /// <summary>A hop with sparks and a party now (any thread), as NextraRhinoGh's StatusDot.Celebrate.</summary>
+        public static void Celebrate() { Interlocked.Exchange(ref _pending, 1); }
+
+        /// <summary>Tears now (any thread), as NextraRhinoGh's StatusDot.Fail.</summary>
+        public static void Fail() { Interlocked.Exchange(ref _pending, 2); }
 
         static string HomeFile { get { return Path.Combine(Publisher.AppDir, "nexiy.txt"); } }
         public static bool IsOn { get { try { return File.Exists(HomeFile); } catch { return false; } } }
@@ -87,10 +129,15 @@ namespace NextraAxisVM.Assistant
             float dpi;
             using (var g = Graphics.FromHwnd(main)) dpi = g.DpiX;
             _size = (int)Math.Round(56 * dpi / 96f);
-            Size = new Size(_size, _size);
-            _art = NexiyIcon.Figure(_size);
+            // the figure as large as before (72 art units in the old 78-unit box), now in NexiyArt's 92 x 100 box
+            _fig = (int)Math.Round(_size * 72 / 78f);
+            _win = NexiyArt.WindowSize(_fig);
+            float sOld = _size / 78f, sNew = _fig / 72f;
+            _shift = new Point((int)Math.Round(3 * sOld + NexiyArt.Left * sNew), (int)Math.Round(1 * sOld + NexiyArt.Top * sNew));
+            Size = _win;
+            _frame = new Bitmap(_win.Width, _win.Height, PixelFormat.Format32bppArgb);
             _home = LoadHome(_size);
-            _tick.Tick += (s, e) => Follow();
+            _tick.Tick += (s, e) => OnTick();
             MouseDown += (s, e) => { if (e.Button == MouseButtons.Left) { _down = true; _dragged = false; _downAt = Cursor.Position; _downLoc = Location; } };
             MouseMove += (s, e) =>
             {
@@ -104,10 +151,11 @@ namespace NextraAxisVM.Assistant
             {
                 if (!_down) return;
                 _down = false;
+                _lastActivity = DateTime.Now;           // wakes it up
                 if (_dragged)
                 {
                     RECT r;
-                    if (GetWindowRect(_main, out r)) { _home = new Point(Location.X - r.Right, Location.Y - r.Bottom); SaveHome(); }
+                    if (GetWindowRect(_main, out r)) { _home = new Point(Location.X - _shift.X - r.Right, Location.Y - _shift.Y - r.Bottom); SaveHome(); }
                 }
                 else PanelHost.Toggle(_main);
             };
@@ -129,8 +177,8 @@ namespace NextraAxisVM.Assistant
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            Render();
-            Follow();
+            Play(Act.Hop);
+            OnTick();
             _tick.Start();
         }
 
@@ -150,53 +198,78 @@ namespace NextraAxisVM.Assistant
             try { Directory.CreateDirectory(Publisher.AppDir); File.WriteAllText(HomeFile, _home.X + "," + _home.Y); } catch { }
         }
 
-        void Follow()
+        /// <summary>Every 60 ms (40 ms while something plays): follow AxisVM, roam while work runs, react, play the acts.</summary>
+        void OnTick()
         {
-            if (_down) return;
             try
             {
-                RECT r;
-                bool show = IsWindowVisible(_main) && !IsIconic(_main) && GetWindowRect(_main, out r);
-                if (!show) { if (Visible) Hide(); return; }
-                GetWindowRect(_main, out r);
-                if (!Visible) Show(new OwnerHandle(_main));
                 var now = DateTime.Now;
                 double dt = Math.Min(0.1, (now - _lastFrame).TotalSeconds);
                 _lastFrame = now;
-                if (Busy(now)) _lastBusy = now;
-                bool roam = (now - _lastBusy).TotalSeconds < 3;          // keeps going a moment after the work ends
-                _blend = Math.Max(0, Math.Min(1, _blend + (roam ? dt : -dt) / 0.7));
+                RECT r;
+                bool show = IsWindowVisible(_main) && !IsIconic(_main) && GetWindowRect(_main, out r);
+                if (!show) { if (Visible) Hide(); SetInterval(IdleMs); return; }
+                GetWindowRect(_main, out r);
+                if (!Visible) { Show(new OwnerHandle(_main)); _lastKey = -1; }
+
+                if (Busy(now)) { _lastBusy = now; _lastActivity = now; _burst = true; }
+                _roaming = (now - _lastBusy).TotalSeconds < 3;          // keeps going a moment after the work ends
+                if (!_roaming && _burst) { _burst = false; React(now); }
+                int pending = Interlocked.Exchange(ref _pending, 0);
+                if (pending == 1) { _sparksUntil = now.AddSeconds(2); _lastActivity = now; Play(Act.Party); }
+                else if (pending == 2) { _lastActivity = now; Play(Act.Cry); }
+                if (_act != Act.None && (now - _actStart).TotalSeconds > ActLength) _act = Act.None;
+
+                _blend = Math.Max(0, Math.Min(1, _blend + (_roaming ? dt : -dt) / 0.7));
                 SetClickThrough(_blend > 0);
-                double hx = r.Right + _home.X, hy = r.Bottom + _home.Y;
-                double x = hx, y = hy;
-                if (_blend > 0)
-                {
-                    if (now > _pathUntil) NextPath(now);
-                    _roamT += dt * _speed * Math.PI * 2;
-                    // a closed curve around a centre pulled from home towards the middle of AxisVM's window
-                    double w = r.Right - r.Left, h = r.Bottom - r.Top;
-                    double rx = Math.Max(_size, Math.Min(w * 0.22, 360)) * _sx, ry = Math.Max(_size, Math.Min(h * 0.22, 260)) * _sy;
-                    double cx = hx - rx * 0.9, cy = hy - ry * 0.9;
-                    double a = _roamT * _dir + _ph, px, py;
-                    switch (_kind)
-                    {
-                        case 0: px = Math.Sin(a * _ra); py = Math.Sin(a * _rb); break;                                   // Lissajous
-                        case 1: px = Math.Sin(a); py = Math.Sin(2 * a) / 2; break;                                       // figure-eight
-                        case 2: px = Math.Cos(a) * (0.7 + 0.3 * Math.Cos(3 * a)); py = Math.Sin(a) * (0.7 + 0.3 * Math.Cos(3 * a)); break;   // flower
-                        default: px = Math.Cos(a); py = Math.Sin(a) * Math.Abs(Math.Sin(a * 0.5)); break;                 // swoop
-                    }
-                    double e = _blend * _blend * (3 - 2 * _blend);                        // smooth start and stop
-                    x = hx + (cx + px * rx - hx) * e;
-                    y = hy + (cy + py * ry - hy) * e;
-                }
-                else _roamT = 0;
-                var at = new Point((int)Math.Round(x), (int)Math.Round(y));
-                // keep it on AxisVM's window even when the window got smaller than the saved offset
-                at.X = Math.Max(r.Left, Math.Min(at.X, r.Right - _size));
-                at.Y = Math.Max(r.Top, Math.Min(at.Y, r.Bottom - _size));
-                if (at != Location) Location = at;
+                if (!_down) Place(r, now, dt);
+                if (now >= _nextIdleCheck) { _nextIdleCheck = now.AddMilliseconds(300); Idle(now); }
+
+                bool animating = _act != Act.None || _roaming || _blend > 0;
+                int key = (Asleep(now) ? 1 : 0) | (now < _sparksUntil ? 2 : 0);
+                if (animating || _wasAnimating || key != _lastKey) Render(now);
+                _wasAnimating = animating;
+                _lastKey = key;
+                SetInterval(animating ? AnimMs : IdleMs);
             }
             catch { }
+        }
+
+        void SetInterval(int ms) { if (_tick.Interval != ms) _tick.Interval = ms; }
+
+        /// <summary>Home, or the roaming path blended in and out (window top-left on screen).</summary>
+        void Place(RECT r, DateTime now, double dt)
+        {
+            double hx = r.Right + _home.X, hy = r.Bottom + _home.Y;
+            double x = hx, y = hy;
+            if (_blend > 0)
+            {
+                if (now > _pathUntil) NextPath(now);
+                _roamT += dt * _speed * Math.PI * 2;
+                // a closed curve around a centre pulled from home towards the middle of AxisVM's window
+                double w = r.Right - r.Left, h = r.Bottom - r.Top;
+                double rx = Math.Max(_size, Math.Min(w * 0.22, 360)) * _sx, ry = Math.Max(_size, Math.Min(h * 0.22, 260)) * _sy;
+                double cx = hx - rx * 0.9, cy = hy - ry * 0.9;
+                double a = _roamT * _dir + _ph, px, py;
+                switch (_kind)
+                {
+                    case 0: px = Math.Sin(a * _ra); py = Math.Sin(a * _rb); break;                                   // Lissajous
+                    case 1: px = Math.Sin(a); py = Math.Sin(2 * a) / 2; break;                                       // figure-eight
+                    case 2: px = Math.Cos(a) * (0.7 + 0.3 * Math.Cos(3 * a)); py = Math.Sin(a) * (0.7 + 0.3 * Math.Cos(3 * a)); break;   // flower
+                    default: px = Math.Cos(a); py = Math.Sin(a) * Math.Abs(Math.Sin(a * 0.5)); break;                 // swoop
+                }
+                double e = _blend * _blend * (3 - 2 * _blend);                        // smooth start and stop
+                x = hx + (cx + px * rx - hx) * e;
+                y = hy + (cy + py * ry - hy) * e;
+                if (Math.Abs(x - _lastX) > 0.5) _faceRight = x > _lastX;            // faces the way it goes
+            }
+            else _roamT = 0;
+            _lastX = x;
+            var at = new Point((int)Math.Round(x) + _shift.X, (int)Math.Round(y) + _shift.Y);
+            // keep it on AxisVM's window even when the window got smaller than the saved offset
+            at.X = Math.Max(r.Left, Math.Min(at.X, r.Right - _win.Width));
+            at.Y = Math.Max(r.Top, Math.Min(at.Y, r.Bottom - _win.Height));
+            if (at != Location) Location = at;
         }
 
         /// <summary>Busy: the panel's own work, or the engine's marker for this AxisVM (checked twice a second; a marker
@@ -209,15 +282,34 @@ namespace NextraAxisVM.Assistant
                 _nextFileCheck = now.AddMilliseconds(500);
                 try
                 {
-                    var f = Path.Combine(Publisher.AppDir, "instances", "activity-" + Publisher.Pid + ".txt");
-                    _fileBusy = File.Exists(f) && (now - File.GetLastWriteTime(f)).TotalMinutes < 30 && File.ReadAllText(f).Trim() == "1";
+                    var f = Path.Combine(Publisher.AppDir, "instances", "activity-" + OwnPid + ".txt");
+                    var mt = File.Exists(f) ? File.GetLastWriteTime(f) : DateTime.MinValue;
+                    _fileBusy = mt != DateTime.MinValue && (now - mt).TotalMinutes < 30 && File.ReadAllText(f).Trim() == "1";
+                    // a call shorter than one check (a quick query) still counts: the marker was written since the last look
+                    if (!_fileBusy && _markerInit && mt > _markerSeen && (now - mt).TotalSeconds < 5) _fileBusy = true;
+                    _markerSeen = mt; _markerInit = true;
                 }
                 catch { }
             }
             return _fileBusy;
         }
 
-        /// <summary>A random route (4 families, each with its own size, pace, direction and phase), for 7 to 14 s.</summary>
+        /// <summary>A burst of work just ended: party if the panel's last tool call worked, tears if it failed. Work that
+        /// came only through the engine's marker (an AI app, the CLI) has no result here: a hop with sparks.</summary>
+        void React(DateTime now)
+        {
+            long end = Interlocked.Read(ref _lastEnd);
+            if (end > _lastEndSeen)
+            {
+                _lastEndSeen = end;
+                if (_lastOk) { _sparksUntil = now.AddSeconds(1.5); Play(Act.Party); }
+                else Play(Act.Cry);
+            }
+            else { _sparksUntil = now.AddSeconds(1.5); Play(Act.Hop); }
+        }
+
+        /// <summary>A random route (4 families, each with its own size, pace, direction and phase), for 7 to 14 s, and a new
+        /// dance for it.</summary>
         void NextPath(DateTime now)
         {
             _kind = _rnd.Next(4);
@@ -228,6 +320,8 @@ namespace NextraAxisVM.Assistant
             _dir = _rnd.Next(2) == 0 ? 1 : -1;
             _sx = 0.6 + _rnd.NextDouble() * 0.4; _sy = 0.6 + _rnd.NextDouble() * 0.4;
             _pathUntil = now.AddSeconds(7 + _rnd.NextDouble() * 7);
+            _pathStart = now;
+            _dance = NewMoves(true);
         }
 
         void SetClickThrough(bool on)
@@ -238,15 +332,199 @@ namespace NextraAxisVM.Assistant
             SetWindowLong(Handle, GWL_EXSTYLE, on ? ex | WS_EX_TRANSPARENT : ex & ~WS_EX_TRANSPARENT);
         }
 
-        /// <summary>Puts the ARGB figure on screen with per-pixel alpha (UpdateLayeredWindow).</summary>
-        void Render()
+        // ---- acts (NextraRhinoGh's StatusDot, at Level 2) -----------------------------------------------------------------
+
+        bool Asleep(DateTime now) { return !_roaming && _blend <= 0 && (now - _lastActivity).TotalSeconds > 120; }
+
+        /// <summary>AxisVM (or its panel) is the program in front: idle acts only then, never for a window nobody looks at.</summary>
+        static bool AxisInFront()
         {
+            uint pid;
+            var fg = GetForegroundWindow();
+            return fg != IntPtr.Zero && GetWindowThreadProcessId(fg, out pid) != 0 && pid == OwnPid;
+        }
+
+        /// <summary>Blinks, and now and then an idle act: a snack break (onigiri, sushi, coffee), a look around, a stretch,
+        /// a wave or a random routine.</summary>
+        void Idle(DateTime now)
+        {
+            bool calm = _act == Act.None && !_roaming && _blend <= 0 && !_down && !Asleep(now) && AxisInFront();
+            if (!calm) return;
+            if (now > _nextBlink) { _nextBlink = now.AddSeconds(3 + _rnd.NextDouble() * 4); Play(Act.Blink); }
+            else if (now > _nextIdle)
+            {
+                _nextIdle = now.AddSeconds(10 + _rnd.NextDouble() * 10);
+                double pick = _rnd.NextDouble();
+                if (pick < 0.15) Play(Act.Onigiri);
+                else if (pick < 0.27) Play(Act.Eat);
+                else if (pick < 0.35) Play(Act.Drink);
+                else if (pick < 0.42) Play(Act.Look);
+                else if (pick < 0.48) Play(Act.Stretch);
+                else if (pick < 0.52) Play(Act.Wave);
+                else { _moves = NewMoves(false); Play(Act.Moves); }
+            }
+        }
+
+        void Play(Act act)
+        {
+            _act = act;
+            _actStart = DateTime.Now;
+            SetInterval(AnimMs);
+        }
+
+        double ActLength
+        {
+            get
+            {
+                switch (_act)
+                {
+                    case Act.Blink: return 0.14;
+                    case Act.Hop: return 0.5;
+                    case Act.Shake: return 0.6;
+                    case Act.Look: return 2.4;
+                    case Act.Stretch: return 1.8;
+                    case Act.Eat: return 2.6;
+                    case Act.Drink: return 2.8;
+                    case Act.Jump: return 0.9;
+                    case Act.Flip: return 0.8;
+                    case Act.Wave: return 1.6;
+                    case Act.Party: return 2.0;
+                    case Act.Cry: return 2.4;
+                    case Act.Moves: return _moves != null ? _moves.Len : 2;
+                    case Act.Onigiri: return 4.2;
+                    default: return 0;
+                }
+            }
+        }
+
+        sealed class Moves { public NexiyProp Prop; public int Arms, Legs, Body, Face; public double Tempo, Len; }
+
+        /// <summary>A random routine: a prop, what the arms, legs, body and face do, a tempo and a length.</summary>
+        Moves NewMoves(bool dancing)
+        {
+            var r = _rnd;
+            bool wild = Level >= 2;
+            var props = new[] { NexiyProp.None, NexiyProp.None, NexiyProp.None, NexiyProp.Cup, NexiyProp.Snack, NexiyProp.Glasses, NexiyProp.Sunglasses, NexiyProp.Laptop, NexiyProp.Confetti };
+            var m = new Moves
+            {
+                Prop = props[r.Next(wild ? props.Length : props.Length - 2)],
+                Arms = r.Next(7),                          // 0 still, 1 both up, 2 alternate, 3 wave right, 4 wave left, 5 flap, 6 one up
+                Legs = dancing ? 1 + r.Next(3) : r.Next(4), // 0 still, 1 march, 2 tap, 3 hop
+                Body = wild ? r.Next(9) : new[] { 0, 1, 6, 7 }[r.Next(4)],   // 0 still, 1 bob, 2 jump, 3 spin, 4 flip, 5 shake, 6 sway, 7 tilt, 8 squat
+                Face = r.Next(4),                          // 0 normal, 1 look around, 2 blinks, 3 eat (with the snack)
+                Tempo = 0.45 + r.NextDouble() * 0.5,
+                Len = 1.6 + r.NextDouble() * 2.4,
+            };
+            if (m.Prop == NexiyProp.Snack) m.Face = 3; else if (m.Face == 3) m.Face = 0;
+            if (m.Prop == NexiyProp.Laptop) m.Arms = 2;
+            return m;
+        }
+
+        /// <summary>Apply a routine at time `sec` (seconds into it).</summary>
+        static void Apply(NexiyLook k, Moves m, double sec, double len)
+        {
+            double w = sec * m.Tempo * Math.PI * 2;
+            double t = len > 0 ? Math.Min(1, sec / len) : 0;
+            if (m.Prop != NexiyProp.None) k.Prop = m.Prop;
+            k.Phase = sec;
+            switch (m.Arms)
+            {
+                case 1: k.ArmL = k.ArmR = 13; break;
+                case 2: k.ArmL = (float)(Math.Max(0, Math.Sin(w * 2)) * 10); k.ArmR = (float)(Math.Max(0, -Math.Sin(w * 2)) * 10); break;
+                case 3: k.ArmR = (float)(10 + 4 * Math.Sin(w * 3)); break;
+                case 4: k.ArmL = (float)(10 + 4 * Math.Sin(w * 3)); break;
+                case 5: k.ArmL = k.ArmR = (float)(Math.Abs(Math.Sin(w * 2)) * 12); break;
+                case 6: k.ArmR = 13; break;
+            }
+            switch (m.Legs)
+            {
+                case 1: k.LegL = (float)(Math.Max(0, Math.Sin(w * 2)) * 4); k.LegR = (float)(Math.Max(0, -Math.Sin(w * 2)) * 4); break;
+                case 2: k.LegR = (float)(Math.Max(0, Math.Sin(w * 3)) * 3); break;
+                case 3: k.LegL = k.LegR = (float)(Math.Abs(Math.Sin(w)) * 3); break;
+            }
+            switch (m.Body)
+            {
+                case 1: k.Dy = -(float)Math.Abs(Math.Sin(w * 2)) * 4; break;
+                case 2: k.Dy = -(float)Math.Abs(Math.Sin(w)) * 14; break;
+                case 3: k.Spin = (float)(360 * t); k.Dy = -(float)(Math.Sin(Math.PI * t) * 8); break;
+                case 4: k.Spin = -(float)(360 * Math.Min(1, t * 1.6)); k.Dy = -(float)(Math.Sin(Math.PI * Math.Min(1, t * 1.6)) * 16); break;
+                case 5: k.Dx = (float)(2.5 * Math.Sin(w * 6)); break;
+                case 6: k.Dx = (float)(5 * Math.Sin(w)); break;
+                case 7: k.Spin = (float)(14 * Math.Sin(w)); break;
+                case 8: k.Dy = (float)(Math.Abs(Math.Sin(w * 2)) * 4); break;
+            }
+            switch (m.Face)
+            {
+                case 1: k.EyesDx = (float)(3 * Math.Sign(Math.Sin(w * .7))); k.Flip = Math.Sin(w * .35) < 0; break;
+                case 2: if ((sec * 2.2) % 1 < .12) k.Face = NexiyFace.Blink; break;
+                case 3: k.Face = NexiyFace.Eat; break;
+            }
+        }
+
+        /// <summary>This frame's look (NextraRhinoGh's StatusDot.Look, at Level 2, body always lime).</summary>
+        NexiyLook Look(DateTime now)
+        {
+            var k = new NexiyLook();
+            bool asleep = Asleep(now);
+            k.Face = asleep ? NexiyFace.Asleep : NexiyFace.Normal;
+            k.Zzz = asleep;
+            k.Sparks = now < _sparksUntil;
+            double sec = (now - _actStart).TotalSeconds;
+            double len = ActLength;
+            double t = Math.Min(1, sec / Math.Max(0.01, len));
+            k.Phase = sec;
+
+            // dancing along the path while work runs: the work's prop (glasses for reading, else the laptop), this path's
+            // random routine, facing the way it goes
+            if (_roaming && _act == Act.None)
+            {
+                k.Phase = (now - DateTime.Today).TotalSeconds;
+                var tool = _tool;
+                k.Prop = tool == "query" || tool == "view" || tool == "memory" ? NexiyProp.Glasses : NexiyProp.Laptop;
+                if (_dance != null)
+                {
+                    var keepProp = k.Prop;
+                    Apply(k, _dance, (now - _pathStart).TotalSeconds, 0);
+                    k.Prop = keepProp;                                // Playful keeps the work's prop
+                    if (_dance.Face != 1) k.Flip = _faceRight;
+                }
+            }
+
+            switch (_act)
+            {
+                case Act.Blink: if (k.Face == NexiyFace.Normal) k.Face = NexiyFace.Blink; break;
+                case Act.Hop: k.Dy = (float)(-8 * Math.Sin(Math.PI * t)); break;
+                case Act.Shake: k.Dx = (float)(3 * Math.Sin(t * Math.PI * 6)); break;
+                case Act.Look: k.EyesDx = sec % 1.6 < 0.8 ? 3 : -3; k.Flip = sec % 1.6 >= 0.8; break;
+                case Act.Stretch: k.ArmL = k.ArmR = (float)(Math.Sin(Math.PI * t) * 14); k.Dy = -(float)(Math.Sin(Math.PI * t) * 2); break;
+                case Act.Eat: k.Prop = NexiyProp.Snack; k.Face = NexiyFace.Eat; k.Phase = sec / 1.3; k.Dy = -(float)Math.Abs(Math.Sin(sec * 9)) * 1.5f; break;
+                case Act.Onigiri: k.Prop = NexiyProp.Onigiri; k.Phase = t; if (t >= .55) k.Face = NexiyFace.Eat; else k.Dy = (float)(Math.Abs(Math.Sin(t / .55 * Math.PI * 3)) * 1.2); break;
+                case Act.Drink: k.Prop = NexiyProp.Cup; k.Phase = sec / 1.4; break;
+                case Act.Jump: k.Dy = (float)(-14 * Math.Abs(Math.Sin(Math.PI * t * 2))); k.ArmL = k.ArmR = 8; break;
+                case Act.Flip: k.Dy = (float)(-14 * Math.Sin(Math.PI * t)); k.Spin = (float)(360 * t); break;
+                case Act.Wave: k.ArmR = 14; k.EyesDx = 2; k.Phase = sec; if ((sec * 4) % 1 < .5) k.ArmR = 10; break;
+                case Act.Party: k.Prop = NexiyProp.Confetti; k.Dy = (float)(-12 * Math.Abs(Math.Sin(Math.PI * t * 3))); k.ArmL = k.ArmR = 12; k.Phase = sec; break;
+                case Act.Cry: k.Face = NexiyFace.Cry; k.Dx = (float)(1.5 * Math.Sin(sec * 30)); k.Phase = sec; break;
+                case Act.Moves: if (_moves != null) Apply(k, _moves, sec, len); break;
+            }
+            return k;
+        }
+
+        /// <summary>Draws this frame and puts it on screen with per-pixel alpha (UpdateLayeredWindow).</summary>
+        void Render(DateTime now)
+        {
+            if (!IsHandleCreated || _frame == null) return;
+            using (var g = Graphics.FromImage(_frame))
+            {
+                g.Clear(Color.Transparent);
+                NexiyArt.Draw(g, _fig, Look(now));
+            }
             IntPtr screen = GetDC(IntPtr.Zero), mem = CreateCompatibleDC(screen), hbmp = IntPtr.Zero, old = IntPtr.Zero;
             try
             {
-                hbmp = _art.GetHbitmap(Color.FromArgb(0));
+                hbmp = _frame.GetHbitmap(Color.FromArgb(0));
                 old = SelectObject(mem, hbmp);
-                var size = new SIZE { cx = _art.Width, cy = _art.Height };
+                var size = new SIZE { cx = _frame.Width, cy = _frame.Height };
                 var src = new POINT();
                 var top = new POINT { x = Left, y = Top };
                 var blend = new BLENDFUNCTION { BlendOp = 0, BlendFlags = 0, SourceConstantAlpha = 255, AlphaFormat = 1 };
@@ -263,7 +541,7 @@ namespace NextraAxisVM.Assistant
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { _tick.Stop(); _tick.Dispose(); if (_art != null) { _art.Dispose(); _art = null; } }
+            if (disposing) { _tick.Stop(); _tick.Dispose(); if (_frame != null) { _frame.Dispose(); _frame = null; } }
             if (_instance == this) _instance = null;
             base.Dispose(disposing);
         }
@@ -279,6 +557,8 @@ namespace NextraAxisVM.Assistant
         [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
         [DllImport("user32.dll")] static extern bool IsWindowEnabled(IntPtr h);
         [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+        [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
         [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
         [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
         [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);

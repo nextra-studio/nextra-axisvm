@@ -143,6 +143,18 @@ namespace NextraAxisVM.Assistant
         /// timeoutS: the reply is given up after this many seconds (the worker keeps going; a late reply is dropped).</summary>
         public Task<Dictionary<string, object>> Call(string tool, object args, int timeoutS = 900)
         {
+            // Nexiy acts the call out while it runs, and parties or cries when the burst of work ends (NexiyFigure)
+            NexiyFigure.ToolStarted(tool);
+            return CallCore(tool, args, timeoutS).ContinueWith(t =>
+            {
+                object ok;
+                NexiyFigure.ToolEnded(t.Status == TaskStatus.RanToCompletion && t.Result != null && t.Result.TryGetValue("ok", out ok) && ok is bool && (bool)ok);
+                return t.Result;
+            }, TaskScheduler.Default);
+        }
+
+        Task<Dictionary<string, object>> CallCore(string tool, object args, int timeoutS)
+        {
             if (!Ensure()) return Task.FromResult(Reply(false, LastError));
             int id = Interlocked.Increment(ref _next);
             var tcs = new TaskCompletionSource<Dictionary<string, object>>(TaskCreationOptions.RunContinuationsAsynchronously);

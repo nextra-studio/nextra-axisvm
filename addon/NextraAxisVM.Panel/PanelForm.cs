@@ -193,7 +193,9 @@ namespace NextraAxisVM.Assistant
                     try
                     {
                         PanelHost.CliBusy = true;
-                        Reply(id, new Dictionary<string, object> { { "id", CliRunner.Start(Str(m, "cli"), Str(m, "prompt"), Str(m, "model")) } });
+                        object files;
+                        m.TryGetValue("files", out files);
+                        Reply(id, new Dictionary<string, object> { { "id", CliRunner.Start(Str(m, "cli"), Str(m, "prompt"), Str(m, "model"), (files as System.Collections.IEnumerable)?.Cast<object>()) } });
                     }
                     catch (Exception e) { PanelHost.CliBusy = false; Reply(id, new Dictionary<string, object> { { "error", e.Message } }); }
                     break;

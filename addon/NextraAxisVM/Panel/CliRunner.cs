@@ -108,7 +108,37 @@ namespace NextraAxisVM.Assistant
 
         static string Toml(string s) { return "\"" + (s ?? "").Replace("\\", "/").Replace("\"", "\\\"") + "\""; }
 
-        public static string Start(string cli, string prompt, string model)
+        /// the person's attachments as files in the run folder: {name, data} with data a data: URL; at most 6, 8 MB each
+        static List<string> WriteFiles(string dir, IEnumerable<object> files)
+        {
+            var list = new List<string>();
+            foreach (var o in files ?? Enumerable.Empty<object>())
+            {
+                if (list.Count >= 6) break;
+                var d = o as Dictionary<string, object>;
+                if (d == null) continue;
+                object n, u;
+                d.TryGetValue("name", out n); d.TryGetValue("data", out u);
+                var mt = Regex.Match(u as string ?? "", @"^data:[^;,]*(;[^,]*)?;base64,(.+)$", RegexOptions.Singleline);
+                if (!mt.Success) continue;
+                byte[] bytes;
+                try { bytes = Convert.FromBase64String(mt.Groups[2].Value); } catch { continue; }
+                if (bytes.Length > 8 * 1024 * 1024) continue;
+                var safe = Regex.Replace(Path.GetFileName(n as string ?? "") ?? "", @"[^\w.\- ]", "_").Trim();
+                if (safe.Length == 0 || safe.StartsWith(".")) safe = "file" + (list.Count + 1) + safe;
+                var f = Path.Combine(dir, safe);
+                if (File.Exists(f) || safe.Equals("mcp.json", StringComparison.OrdinalIgnoreCase)) f = Path.Combine(dir, (list.Count + 1) + "_" + safe);
+                File.WriteAllBytes(f, bytes);
+                list.Add(f);
+            }
+            return list;
+        }
+
+        static bool IsPicture(string f) { return Regex.IsMatch(f, @"\.(png|jpe?g|webp|gif)$", RegexOptions.IgnoreCase); }
+
+        /// `files`: what the person attached in the panel (pictures and other files, e.g. a DXF or IFC to import); written into
+        /// the run folder, and the CLI is told their full paths
+        public static string Start(string cli, string prompt, string model, IEnumerable<object> files = null)
         {
             string path;
             if (!Detect().TryGetValue(cli ?? "", out path)) throw new InvalidOperationException(Label(cli) + " is not installed (or not on the PATH)");
@@ -122,6 +152,11 @@ namespace NextraAxisVM.Assistant
             var args = new List<string>(launch.Item2);
             var tmp = Path.Combine(Path.GetTempPath(), "nexiy-axisvm-cli-" + Guid.NewGuid().ToString("N").Substring(0, 8));
             Directory.CreateDirectory(tmp);
+            var att = WriteFiles(tmp, files);
+            var pics = att.Where(IsPicture).ToList();
+            if (att.Count > 0)
+                prompt = "The person attached " + att.Count + " file(s); look at them first:\n" + string.Join("\n", att.Select(f => "- " + f)) +
+                         (att.Count > pics.Count ? "\n(A DXF, IFC or AXS file can be imported into AxisVM with the edit tool, by its full path.)" : "") + "\n\n" + prompt;
             var psi = new ProcessStartInfo(launch.Item1)
             {
                 UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
@@ -134,6 +169,7 @@ namespace NextraAxisVM.Assistant
                 var cfgPath = Path.Combine(tmp, "mcp.json");
                 File.WriteAllText(cfgPath, Json.Serialize(cfg));
                 args.AddRange(new[] { "-p", "--output-format", "stream-json", "--verbose", "--mcp-config", cfgPath, "--strict-mcp-config", "--allowedTools", "mcp__" + name });
+                if (att.Count > 0) args.Add("Read");     // to read the attachments (read-only, in the run folder)
                 if (!string.IsNullOrWhiteSpace(model)) { args.Add("--model"); args.Add(model); }
             }
             else if (cli == "codex")
@@ -144,6 +180,7 @@ namespace NextraAxisVM.Assistant
                 args.Add("-c"); args.Add("mcp_servers." + name + ".default_tools_approval_mode=\"approve\"");
                 foreach (var kv in env) { args.Add("-c"); args.Add("mcp_servers." + name + ".env." + kv.Key + "=" + Toml(kv.Value)); }
                 if (!string.IsNullOrWhiteSpace(model)) { args.Add("-m"); args.Add(model); }
+                foreach (var f in pics) { args.Add("-i"); args.Add(f); }     // pictures go along with the prompt
                 args.Add("-");
             }
             else if (cli == "gemini")
@@ -156,6 +193,7 @@ namespace NextraAxisVM.Assistant
                 args.AddRange(new[] { "-o", "stream-json" });
                 if (!string.IsNullOrWhiteSpace(model)) { args.Add("-m"); args.Add(model); }
                 args.Add("--allowed-mcp-server-names"); args.Add(name);
+                if (att.Count > 0) prompt = string.Concat(att.Select(f => "@" + Path.GetFileName(f) + " ")) + "\n" + prompt;
             }
             else throw new InvalidOperationException("unknown CLI " + cli);
             psi.Arguments = string.Join(" ", args.Select(Quote));
