@@ -1,6 +1,6 @@
 # NextraAxisVM: AxisVM for AI agents
 
-Six token-lean tools let an LLM read, build, analyse and change AxisVM models, including **the model you already have open**. It works from ChatGPT desktop / Codex, Claude Desktop, Claude Code, or any MCP client. It is built on [PyAxisVM](https://axisvm.github.io/pyaxisvm-docs/) and has the same structure as [NextraRhinoGh](https://github.com/nextra-studio/nextra-rhinogh). Replies state what changed, pictures carry tags the model can point at, and every change is one AxisVM undo step.
+Seven token-lean tools let an LLM read, build, analyse and change AxisVM models, including **the model you already have open**. It works from ChatGPT desktop / Codex, Claude Desktop, Claude Code, or any MCP client. It is built on [PyAxisVM](https://axisvm.github.io/pyaxisvm-docs/) and has the same structure as [NextraRhinoGh](https://github.com/nextra-studio/nextra-rhinogh). Replies state what changed, pictures carry tags the model can point at, and every change is one AxisVM undo step.
 
 **[Install guide (about 5 minutes)](#install)** · **[Download AxisVM setup](https://github.com/nextra-studio/nextra-axisvm/releases/latest/download/NextraAxisVM-Setup.zip)** · **[Download Claude ZIP](https://github.com/nextra-studio/nextra-axisvm/releases/latest/download/nextra-axisvm-plugin.zip)** · **[Download ChatGPT/Codex ZIP](https://github.com/nextra-studio/nextra-axisvm/releases/latest/download/nextra-axisvm-gpt-plugin.zip)**
 
@@ -215,7 +215,7 @@ The full AxisVM COM API (204 interfaces, ~5,000 methods) is **not** turned into 
 
 ### Inside AxisVM: the command line
 
-The Nexiy panel's **Command** mode runs the same functions without an AI model. Type a name, and the line asks for each input: points typed one at a time or clicked in a small model view, elements picked there or selected in AxisVM, and options with defaults. Every function and its inputs: [skill/nextra-axisvm/commands.md](skill/nextra-axisvm/commands.md).
+The Nexiy panel's **Command** mode runs the same functions without an AI model. Type a name, and the line asks for each input: points typed one at a time or clicked in a small model view, elements picked there or selected in AxisVM, and options with defaults. Every function and its inputs: [the Commands page](https://nextra.studio/tools/axisvm/docs/commands).
 
 ### Inside AxisVM: LLM mode remembers the chat
 
@@ -225,17 +225,13 @@ Answers come in a short layout (a bold result line, a small table, **Check**), a
 
 ### Rhino → AxisVM
 
-`skill/nextra-axisvm/rhino/rhino_export.py` runs inside Rhino 8 (with [NextraRhinoGh](https://github.com/nextra-studio/nextra-rhinogh) or Rhino's ScriptEditor). It writes the AxisBridge JSON. `edit {import:'…json'}` builds the model with the same AxisModelBuilder as the *N. Rhino Import* add-on, now running headless inside the NextraAxisVM add-on (node merging, intersections, catalog lookups, supports, releases and loads from `Ax_*` user texts, one undo step).
+`plugin/nextra-axisvm/skills/nextra-axisvm/rhino/rhino_export.py` runs inside Rhino 8 (with [NextraRhinoGh](https://github.com/nextra-studio/nextra-rhinogh) or Rhino's ScriptEditor). It writes the AxisBridge JSON. `edit {import:'…json'}` builds the model with the same AxisModelBuilder as the *N. Rhino Import* add-on, now running headless inside the NextraAxisVM add-on (node merging, intersections, catalog lookups, supports, releases and loads from `Ax_*` user texts, one undo step).
 
 ### What is possible, and what is not
 
-See [dev/PLAN.md](dev/PLAN.md). In short:
-- **Possible:** the open model, several instances, modelling, loads, linear analysis, results, import/export, Rhino import, undo, pictures, setup without a terminal.
-- **Not possible / out of scope:** attaching without the add-on (AxisVM does not register itself for COM clients), answering AxisVM dialogs silently, more than one model per AxisVM window, and shorthand for design checks (use `run`).
-
-## Testing
-
-`python test/regress.py --launch` starts a separate AxisVM and runs the regression suite through the MCP bridge, the same path an AI app uses. It has **34 steps, all passing**, including hand-calculation checks: frame + slab self-weight (323 kN), ULS combination (706.2 kN = 1.35 G + 1.5 Q), and a simply supported beam (reactions 90 kN, max moment PL/4 + qL²/8 = 140 kNm).
+In short:
+- **Possible:** the open model, several instances, modelling, loads, linear, nonlinear, vibration and buckling analysis, results, steel and timber design checks, AxisVM's window (tabs, results, views), import/export, Rhino import, undo, pictures, setup without a terminal.
+- **Not possible / out of scope:** attaching without the add-on (AxisVM does not register itself for COM clients), answering AxisVM dialogs silently, more than one model per AxisVM window, and the Timber design tab cannot be opened through AxisVM 27's API (the utilisation still shows; click the tab).
 
 ## Your own instructions
 
@@ -243,34 +239,9 @@ The folder `%APPDATA%\NextraAxisVM\user` holds `preferences.md` (read every sess
 
 **Config** (`%APPDATA%\NextraAxisVM\config.json`, optional): `python` (interpreter), `user_dir`, `memory_dir`, `library_dirs`, `mesh_size` (default mesh size in m), `api_text` (path to a text export of the AxisVM COM PDF; its paragraphs are appended to API answers), `skill_dir`.
 
-## Repository
+## Source
 
-```
-addon/NextraAxisVM   C# add-on (.NET 4.8): registers AxisVM for the tools at start-up (ROT); headless Rhino import
-addon/bin            built NextraAxisVM.dll (committed; setup copies it into AxisVM\AddOns)
-engine/              Python worker: conn (attach/instances), query, edit (shorthand), run, undo, view, memory, apidocs, comkit
-bridge/              MCP stdio server (zero-dependency Node) + .mcpb manifest; supervises the worker, runs setup on first use
-setup/               setup.ps1 + pinned requirements (Setup.bat at the root)
-skill/nextra-axisvm  SKILL.md, shorthand.md, workflows.md, api/axisvm-com.md, rhino/rhino_export.py
-plugin/              generated by tools/make_plugin.py: one plugin for Claude Code/Desktop and Codex/ChatGPT
-.claude-plugin/      Claude marketplace catalog · .agents/plugins/  OpenAI marketplace catalog
-tools/               make_plugin.py (plugin + dist/ releases), nx.py (MCP test client), install_diagrams.py
-test/                regress.py (live regression suite)
-dev/                 PLAN.md (architecture, scope, limits), PROGRESS.md
-```
-
-<details>
-<summary>Maintainers: build and publish</summary>
-
-1. Add-on: `cd addon/NextraAxisVM && dotnet build -c Release` (output `addon/bin/NextraAxisVM.dll`, needs AxisVM installed for the interface DLL; override with `-p:AxisVMDir=…`).
-2. Bump the version in `bridge/manifest.json`, `bridge/server/index.js`, `engine/nextra_axisvm/core.py` and `addon/NextraAxisVM/Host.cs` + `.csproj`.
-3. `python tools/make_plugin.py`. Commit `plugin/`, `.claude-plugin/` and `.agents/`.
-4. `python test/regress.py --launch`.
-5. `gh release create v<ver> dist/nextra-axisvm-plugin.zip dist/nextra-axisvm-gpt-plugin.zip dist/nextra-axisvm-agent-kit.zip dist/nextra-axisvm-<ver>.mcpb dist/nextra-axisvm-skill.zip dist/NextraAxisVM-Setup.zip`
-
-Keep the ZIP file names stable so the download links keep working.
-
-</details>
+The downloads here are free. The source code is kept in a private repository; questions and bug reports: open an issue here.
 
 ## License
 

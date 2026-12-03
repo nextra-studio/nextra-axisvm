@@ -373,6 +373,15 @@ def _menu():
            [S("points", "points", "[start, a point on the arc, end] in m", unit="m"), SEC(True), MAT(True),
             S("choice", "type", "beam (default) | rib | truss | line (geometry only)", True, values=("beam", "rib", "truss", "line"))],
            build=_arc),
+        Op("node", "geometry", "nodes at points, nothing else (a point to build from, support or load later)",
+           [S("points", "points", "one or more points [[x,y,z], …] in m", unit="m")],
+           build=lambda a, t: "node %s" % _pts(a, "points", 1)),
+        Op("line", "geometry", "geometry lines through points (no element yet: make them beams, ribs or trusses later)",
+           [S("points", "points", "two or more points [[x,y,z], …] in m: one line per segment", unit="m")],
+           build=lambda a, t: "line %s" % _pts(a, "points", 2)),
+        Op("split", "geometry", "split lines into equal parts (the parts keep the element type, section and loads)",
+           [S("number", "n", "how many parts (default 2)", True, integer=True)], target="lines",
+           build=lambda a, t: "split %s n=%d" % (t, int(_f(a.get("n", 2), "n")))),
         Op("move", "geometry", "move members, surfaces or nodes by dx/dy/dz; attached members stretch",
            [S("number", x, x, True, "m") for x in ("dx", "dy", "dz")], target="nodes lines domains", build=_shift("move")),
         Op("copy", "geometry", "copy members and surfaces by dx/dy/dz (several copies, each further); geometry, type, section, "
@@ -395,10 +404,38 @@ def _menu():
            target="lines", target_optional=True, build=lambda a, t: ("intersect %s" % t).strip(), batch=False),
         Op("analyze", "analysis", "run an analysis: linear (meshes unmeshed surfaces first), vibration (frequencies) or "
            "buckling (critical load factors); not in a batch",
-           [S("choice", "kind", "linear (default) | vibration | buckling", True, values=("linear", "vibration", "buckling")),
-            S("case", "case", "vibration: the case whose loads give the masses; buckling: the case whose loads buckle", True),
+           [S("choice", "kind", "linear (default) | nonlinear (geometric, one case) | vibration | buckling", True,
+              values=("linear", "nonlinear", "vibration", "buckling")),
+            S("case", "case", "nonlinear: the case to analyse; vibration: the case whose loads give the masses; buckling: the case whose loads buckle", True),
             S("number", "modes", "how many modes (vibration 6, buckling 3)", True, integer=True),
             S("number", "mesh_size", "mesh size (default: automatic)", True, "m")], special="analyze", batch=False),
+        Op("design_check", "design", "steel and timber design check after an analysis: the utilisation of every design "
+           "member over the ULS combinations (or a case / combination), and AxisVM opens that design tab on the governing one",
+           [S("text", "of", "a case or combination name; default: every ULS combination", True),
+            S("choice", "limit", "uls (default) | sls", True, values=("uls", "sls"))], special="design_check", batch=False),
+        Op("tab", "display", "open a tab of AxisVM's window (changes nothing in the model)",
+           [S("choice", "name", "the tab", values=("geometry", "elements", "loads", "mesh", "static", "buckling", "vibration",
+                                                    "dynamic", "steel_design", "timber_design", "rc_design", "masonry", "wind", "stages"))],
+           special="ui", batch=False),
+        Op("show", "display", "show a result in AxisVM's window: a displacement, member force or slab force of a case or "
+           "combination as contours (2D or 3D), iso-lines or diagrams, on the deformed or undeformed shape",
+           [S("choice", "result", "ez (default) | ex | ey | er | nx | vy | vz | tx | my | mz | slab_mx | slab_my | slab_mxy | slab_nx | slab_ny | slab_vxz | slab_vyz",
+              True, values=("ez", "ex", "ey", "er", "nx", "vy", "vz", "tx", "my", "mz", "slab_mx", "slab_my", "slab_mxy",
+                            "slab_nx", "slab_ny", "slab_vxz", "slab_vyz")),
+            S("text", "of", "a case or combination name (default: the newest loaded case)", True),
+            S("choice", "display", "contour | contour_3d | isolines | diagram | diagram_filled | none (default: diagram for "
+              "member forces, else contour)", True, values=("contour", "contour_3d", "isolines", "diagram", "diagram_filled", "none")),
+            S("choice", "shape", "deformed (default) | undeformed", True, values=("deformed", "undeformed")),
+            S("choice", "analysis", "linear (default) | nonlinear", True, values=("linear", "nonlinear")),
+            S("number", "mode", "vibration / buckling: the mode shape to show (with result: vibration or buckling)", True, integer=True)],
+           special="ui", batch=False),
+        Op("view", "display", "AxisVM's view: the direction (front, top, side, perspective) and how it is drawn "
+           "(wireframe = lines only, hidden, rendered = solid)",
+           [S("choice", "direction", "front | top | side | perspective", True, values=("front", "top", "side", "perspective")),
+            S("choice", "render", "wireframe | hidden | rendered", True, values=("wireframe", "hidden", "rendered"))],
+           special="ui", batch=False),
+        Op("show_selected", "display", "show only the selected elements in AxisVM's window, or everything again",
+           [S("boolean", "only", "true (default): only the selection · false: every element", True)], special="ui", batch=False),
         Op("results", "analysis", "answer: maximum displacement, reactions and member forces of a case or combination "
            "(changes nothing; not in a batch)", [S("text", "of", "case or combination name, or envelope:uls / envelope:sls (max/min with the governing combination), or design (steel/timber utilisation)")], special="results", batch=False),
     ]
@@ -661,6 +698,50 @@ def run_calls(s, calls, r, atomic, label=None):
         r.lines[0] = "none of the %d calls worked" % len(plan)
 
 
+def _ui(s, name, args, r):
+    """AxisVM's window on request: works also with the preference follow: off"""
+    from . import follow
+    if name == "tab":
+        r.line("AxisVM shows the %s tab" % follow.set_tab(s, args.get("name")))
+        return
+    if name == "view":
+        if not args.get("direction") and not args.get("render"):
+            raise NxError("view: give direction (front | top | side | perspective) and/or render (wireframe | hidden | rendered)")
+        r.line("AxisVM's view: " + follow.set_view(s, args.get("direction"), args.get("render")))
+        return
+    if name == "show_selected":
+        only = args.get("only", True)
+        only = only if isinstance(only, bool) else str(only).lower() not in ("false", "no", "off", "0", "all")
+        r.line(follow.set_only_selected(s, only))
+        return
+    # show: a result of a case or combination
+    m = s.model
+    snap = Snapshot(m, loads=False)
+    from .modeldata import case_id
+    of = str(args.get("of") or "").strip()
+    combo = False
+    if of:
+        cid = case_id(snap.cases, of)
+        if not cid:
+            cid, combo = case_id(snap.combos, of), True
+        if not cid:
+            raise NxError("no case or combination '%s'" % of, "cases: %s · combinations: %s" % (
+                ", ".join(c for c in snap.cases if c) or "-", ", ".join(c for c in snap.combos if c) or "-"))
+    else:
+        try:
+            n = m.Loads.Count
+            cid = m.Loads.LoadCaseId[n] if n else 1
+        except Exception:
+            cid = 1
+    res = str(args.get("result") or "ez").lower()
+    if res in ("vibration", "buckling") or args.get("mode"):
+        r.line("AxisVM shows " + follow.set_mode(s, res if res in ("vibration", "buckling") else "vibration", args.get("mode") or 1, cid))
+        return
+    r.line("AxisVM shows " + follow.set_static(s, cid, combo, res, args.get("display"),
+                                               str(args.get("shape") or "deformed").lower() != "undeformed",
+                                               str(args.get("analysis") or "").lower().startswith("non")))
+
+
 def _special(s, op, c, r):
     args = c.get("args") or {}
     if op.special == "analyze":
@@ -668,6 +749,19 @@ def _special(s, op, c, r):
         edit.EIGEN.update(analysis_case=args.get("case"), modes=args.get("modes"))
         edit.analyze(s, args.get("kind") or "linear", args.get("mesh_size"), r)
         return
+    if op.special == "design_check":
+        from . import query
+        from .core import Args
+        of = str(args.get("of") or "").strip()
+        q = {"kind": "design"}
+        if of:
+            q["combo" if of in _model_lists(s.model).get("combinations", []) else "case"] = of
+        elif str(args.get("limit") or "uls").lower() == "sls":
+            q["combo"] = "envelope:sls"
+        query.results_query(Args(q), r)
+        return
+    if op.special == "ui":
+        return _ui(s, op.name, args, r)
     if op.special == "results":
         from . import query
         from .core import Args

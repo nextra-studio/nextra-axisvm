@@ -194,6 +194,7 @@ def design_query(a, r, m, A, snap, case, combo):
     filt = a.str("filter", "") or ""
     keep = set(select(snap, filt)[1]) if filt else None
     any_members = False
+    shown = None                                            # AxisVM shows the most utilised kind's governing combination
     for kind, members, results in DESIGN:
         try:
             M = getattr(m, members)
@@ -220,11 +221,13 @@ def design_query(a, r, m, A, snap, case, combo):
                     continue
                 if _code(res) > 0 and res[0] is not None and math.isfinite(res[0]):
                     if best is None or res[0] > best[0]:
-                        best = (float(res[0]), res[1] or name)
+                        best = (float(res[0]), res[1] or name, by, cid)
             if best is None:
                 missing += 1
             else:
                 rows.append((best[0], mid, lids, best[1]))
+                if shown is None or best[0] > shown[0]:
+                    shown = (best[0], kind, best[2], best[3])
         r.line("%s design over %s (utilisation = design value / resistance; > 1 fails)" % (kind, label))
         if not rows:
             r.line("  no %s design results: run edit {analyze:'linear'} first (results are lost after model changes)" % kind)
@@ -239,6 +242,13 @@ def design_query(a, r, m, A, snap, case, combo):
         for u, mid, lids, gov in rows[: a.int("limit", 20)]:
             r.line("  %s %s (%s): %s [%s]%s" % (kind, ranges(lids, "l") if lids else "#%d" % mid, sec(lids), num(u, 3), gov,
                                                "  FAILS" if u > 1.0 else ""))
+    if shown:
+        from . import follow
+        if follow.on():
+            try:
+                r.line("AxisVM shows " + follow.set_design(conn.get(), shown[1].lower(), shown[3], combo=shown[2] == "LoadCombinationId"))
+            except Exception:
+                pass
     if not any_members:
         raise NxError("no steel or timber design members in the model",
                       "make them: edit {ops:'design steel l1-l4'} (or design timber …), then analyze")

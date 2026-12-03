@@ -53,6 +53,7 @@ Positions (`at from to`) start at the member's start node; the reply names it. L
 set l3 l4 sec=IPE 360      # also mat= type=beam|rib|truss axis=
 delete l3 d2 n7            # AxisVM renumbers the rest: re-query before reusing handles
 select l3 d1 · intersect   # intersect fixes "overlapping lines" mesh errors
+split l3 n=4               # each line into 4 equal parts · node 0,0,0 6,0,0 makes nodes only
 ```
 
 ## Example

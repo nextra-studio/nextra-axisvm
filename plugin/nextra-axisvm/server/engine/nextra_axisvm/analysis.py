@@ -226,7 +226,7 @@ def nonlinear(s, r):
         pass
     r.line("results: query {scope:'results', case:'%s', analysis:'nonlinear'} (the last load level)" % case)
     from . import follow
-    follow.tab(s, "Static")
+    follow.show_case(s, cid, nonlinear=True)            # the deformed shape of the last load level
 
 
 def analyze(s, kind, mesh_size, r):
@@ -257,7 +257,12 @@ def analyze(s, kind, mesh_size, r):
     elif kind.startswith(("vib", "buck")):
         out = eigen(s, "vibration" if kind.startswith("vib") else "buckling", r)
         from . import follow
-        follow.tab(s, "Vibration" if kind.startswith("vib") else "Buckling")
+        try:
+            ecid = k.load_case(m, EIGEN.get("analysis_case"), create=False)[0]
+        except Exception:
+            ecid = 1
+        if not follow.show_mode(s, kind, 1, ecid):        # the first mode shape, else at least its tab
+            follow.tab(s, "vibration" if kind.startswith("vib") else "buckling")
         return out
     else:
         raise NxError("analyze: linear | nonlinear | vibration | buckling")

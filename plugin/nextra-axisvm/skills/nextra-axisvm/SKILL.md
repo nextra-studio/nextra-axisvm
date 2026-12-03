@@ -5,10 +5,10 @@ description: Drive AxisVM (structural finite element software) through the Nextr
 
 # NextraAxisVM: AxisVM
 
-Six tools. The engine guarantees correctness (node merging, catalog lookups, undo steps, per-line errors). You decide *what* and *where*. Units are always **m, kN, kNm** (displacements are reported in mm).
+Seven tools. The engine guarantees correctness (node merging, catalog lookups, undo steps, per-line errors). You decide *what* and *where*. Units are always **m, kN, kNm** (displacements are reported in mm).
 
 ## Step 0: connect first, every session
-The tools (`view`, `query`, `edit`, `run`, `undo`, `memory`) run on the user's computer.
+The tools (`view`, `query`, `edit`, `run`, `undo`, `memory`, `ops`) run on the user's computer.
 1. **Check the computer link** in the Claude app: tool search `get_device_info` (or `device`, `remote-devices`) and call it. Skip this in local apps (Claude Code, Codex, ChatGPT Work).
 2. **Load the tools:** tool search `nextra` (names may be prefixed, e.g. `mcp__…nextra-axisvm…__query`).
 3. **First call:** `memory {action:'list'}`.
@@ -43,7 +43,7 @@ The session binds to one AxisVM. With several open, call `query {scope:'instance
 Loads: `query {scope:'loads'}` and `filter:'case:G'`. Catalog: `query {scope:'catalog', filter:'HEB 2*'}` or `'material C30*'` (the first call builds an index, ~45 s once).
 
 ## Analysis and results
-AxisVM's own window follows the tools, so the user sees what happens: an edit opens the tab of what it changed (Geometry, Elements, Loads, Mesh), an analysis opens Static (or Vibration / Buckling) with eZ on the deformed shape of the newest load's case, and a results query shows the case it reads. The user can turn this off: `memory {action:'save_pref', text:'follow: off'}`.
+AxisVM's own window follows the tools, so the user sees what happens: an edit opens the tab of what it changed (Geometry, Elements, Loads, Mesh, Steel / Timber design), an analysis opens its result (Static eZ on the deformed shape of the newest load's case, the nonlinear one, the first vibration / buckling mode), a results query shows the case it reads, and a design check (`ops {action:'run', fn:'design_check'}` or `query {scope:'results', kind:'design'}`) opens the Steel or Timber design tab on the governing combination. To show something else when the user asks (a tab, My diagrams, slab moments as 3D contours, the top view, wireframe, only the selection): `ops {action:'run', fn:'tab'|'show'|'view'|'show_selected', args:{…}}` (`ops {action:'list'}` lists the choices). The user can turn the automatic part off: `memory {action:'save_pref', text:'follow: off'}`.
 `edit {analyze:'linear'}` meshes unmeshed domains first (auto size; `mesh_size` overrides). Then `query {scope:'results', combo:'ULS'}` gives max displacements, reaction sum per support, member force extremes, and surface force extremes. `kind:'reactions'|'forces'|'displacements'|'surface'` lists per element (with `filter`). Envelopes: `combo:'envelope:uls'` (or `envelope:sls`) gives max/min with the governing combination, surfaces included; `kind:'list'` per element. Steel/timber utilisation: make design members (`design steel l1-l4`, see shorthand-more), analyse, then `kind:'design'`. Check equilibrium: the reaction sum should match the applied loads. Mention it when it does not.
 Vibration and buckling: `edit {analyze:'vibration', analysis_case:'G', modes:6}` (masses from that case's loads; frequencies in the reply) and `edit {analyze:'buckling', analysis_case:'P'}` (critical load factors). Geometric nonlinear (P-delta) of one load case: `edit {analyze:'nonlinear', analysis_case:'Q', increments:10}`, then `query {scope:'results', case:'Q', analysis:'nonlinear'}` (the full-load level); for a combination, make a load case with the factored loads first. RC design goes through `run` (`query {scope:'api', filter:'family:design'}`).
 

@@ -10,11 +10,11 @@ const os = require("os");
 const { spawn } = require("child_process");
 const readline = require("readline");
 
-const VERSION = "0.2.4";
+const VERSION = "0.2.5";
 const MODE = (process.env.NEXTRA_MODE || "full").toLowerCase();
 // ops (typed function menu for the decision-API assistant) is off the default tool list: every listed tool's schema is
 // paid in tokens by every session. NEXTRA_OPS=1 lists it (the assistant panel, tests, or a user who wants it).
-const OPS = /^(1|true|yes|on)$/i.test(process.env.NEXTRA_OPS || "");
+const OPS = !/^(0|false|no|off)$/i.test(process.env.NEXTRA_OPS || "");      // on by default (2026-12-03); NEXTRA_OPS=0 hides it
 const APPDATA = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
 const LOCAL = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
 const BASE = path.join(LOCAL, "NextraAxisVM");
@@ -88,7 +88,7 @@ const TOOLS = [
   },
   {
     name: "ops",
-    description: "Typed AxisVM functions (for assistants that choose from a menu instead of writing shorthand). list → functions with typed slots + the model's cases, combinations, sections, materials; elements → targetable handles; run {fn, args, targets} or a batch run {calls:[{fn,args,targets},…]} = ONE undo step ('$2' = what call 2 made; atomic:true = all or nothing). Each call runs as one shorthand line (shown in the reply).",
+    description: "Typed AxisVM functions (the Nexiy command line's 43: geometry, members, surfaces, supports, loads, design, analysis, and AxisVM's window: tab, show (a result as contours / diagrams), view (direction, wireframe / rendered), show_selected). list → functions with typed slots + the model's cases, combinations, sections, materials; elements → targetable handles; run {fn, args, targets} or a batch run {calls:[{fn,args,targets},…]} = ONE undo step ('$2' = what call 2 made; atomic:true = all or nothing). Each call runs as one shorthand line (shown in the reply).",
     inputSchema: { type: "object", properties: {
       action: { type: "string", enum: ["list", "elements", "selection", "run"] },
       fn: { type: "string" }, args: { type: "object" }, targets: { type: "array", items: { type: "string" } },
@@ -210,7 +210,7 @@ rl.on("line", async line => {
         protocolVersion: (params && params.protocolVersion) || "2025-06-18",
         capabilities: { tools: {} },
         serverInfo: { name: "nextra-axisvm", version: VERSION },
-        instructions: "AxisVM via 6 tools. Start with memory {action:'list'}, then query (text) before view/edit. Model edits: edit ops shorthand (query {scope:'docs', filter:'shorthand'}) > library script > run code. Units m, kN. Several AxisVM windows: query {scope:'instances'} then instance:'file.axs' once (sticky). AxisVM busy/dialog: query {scope:'status'}.",
+        instructions: "AxisVM via 7 tools. Start with memory {action:'list'}, then query (text) before view/edit. Model edits: edit ops shorthand (query {scope:'docs', filter:'shorthand'}) > library script > run code. Units m, kN. Several AxisVM windows: query {scope:'instances'} then instance:'file.axs' once (sticky). AxisVM busy/dialog: query {scope:'status'}. AxisVM's window (a tab, a result, the view): ops run fn:'tab'|'show'|'view'.",
       } });
     } else if (method === "tools/list") {
       out({ jsonrpc: "2.0", id, result: { tools: TOOLS } });

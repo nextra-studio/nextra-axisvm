@@ -479,6 +479,38 @@ def op(ctx, line, dry):
         ctx.created["d"] += made
         return "%s %s" % (word, ranges(made, "d"))
 
+    if word in ("node", "point"):
+        # node 0,0,0 6,0,0 [@ x=0:6:24]: nodes only (a point to build from later, a support or load point)
+        _only(kv, word, ("@",))
+        P = [p for p in pts(ctx, toks, kv) if isinstance(p, tuple)]
+        if not P:
+            raise NxError("node needs points x,y,z", "node 0,0,0 6,0,0 · node 0,0,0 @ x=0:6:24")
+        offs = repeats(kv, ctx.unit)
+        _bulk_nodes(ctx, P, offs)
+        made = [node_of(ctx, p, off) for off in offs for p in P]
+        ctx.created["n"] += made
+        return "node %s" % ranges(sorted(set(made)), "n")
+
+    if word == "split":
+        # split l1-l3 n=4: each line into n equal parts (AxisVM keeps the element type, section and loads)
+        _only(kv, word, ("n",))
+        _handles_only(toks, word)
+        lids = check_ids(m, "l", handles(toks, "l") or [])
+        if not lids:
+            raise NxError("split: give the lines (l1 l4-l6) and n=<parts>", "split l3 n=4")
+        try:
+            n = int(kv.get("n", 2))
+        except ValueError:
+            raise NxError("split: n= takes a whole number of parts (2 or more)")
+        if n < 2:
+            raise NxError("split: n= is 2 or more")
+        before = m.Lines.Count
+        for lid in sorted(lids, reverse=True):
+            rc = m.Lines.Item[lid].SplitByN(n)
+            if isinstance(k.code(rc), int) and k.code(rc) < 0:
+                raise NxError("AxisVM could not split l%d (%s)" % (lid, k.code(rc)))
+        return "split %s into %d parts each (%d new lines)" % (ranges(lids, "l"), n, m.Lines.Count - before)
+
     if word == "hole":
         _only(kv, word, ())
         did = handles(toks[:1], "d")
@@ -799,7 +831,7 @@ def op(ctx, line, dry):
             "" if len(ids) == len(lids) else " — %d made" % len(ids))
 
     raise NxError("unknown action '%s'" % word,
-                  "units tol use mat sec beam column rib truss line plate slab shell wall membrane hole support release case load combo group delete set select intersect design arc move copy mirror panel rigid")
+                  "units tol use mat sec node beam column rib truss line plate slab shell wall membrane hole support release case load combo group delete set select intersect split design arc move copy mirror panel rigid")
 
 
 SURF_KIND = {"plate": "plate", "shell": "shell", "membrane": "membrane", "membrane-strain": "membrane_strain"}
