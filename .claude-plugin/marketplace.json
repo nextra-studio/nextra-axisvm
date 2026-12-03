@@ -9,7 +9,7 @@
       "name": "nextra-axisvm",
       "displayName": "NextraAxisVM",
       "description": "Six token-lean tools (view, query, edit, run, undo, memory) for AxisVM, on the model you have open.",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "category": "engineering",
       "source": "./plugin/nextra-axisvm",
       "homepage": "https://nextra.studio/"

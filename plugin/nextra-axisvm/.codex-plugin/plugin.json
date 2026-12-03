@@ -1,6 +1,6 @@
 {
   "name": "nextra-axisvm",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Six token-lean tools (view, query, edit, run, undo, memory) for AxisVM, on the model you have open.",
   "author": {
     "name": "Tatsuki",

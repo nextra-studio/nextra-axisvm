@@ -47,6 +47,9 @@
   .meta { margin-top: 4px; font-size: 10px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--mute); font-weight: 600; }
   .meta.open + .steps { display: block; }
   .live .feed { margin-top: 3px; max-height: 260px; overflow-y: auto; font-size: 11.5px; display: flex; flex-direction: column; gap: 3px; }
+  .live .now { font-size: 13px; color: var(--ink); font-weight: 600; }
+  .live .now::after { content: ''; display: inline-block; width: 1.2em; text-align: left; animation: nxdots 1.2s steps(4, end) infinite; }
+  @keyframes nxdots { 0% { content: ''; } 25% { content: '.'; } 50% { content: '..'; } 75% { content: '...'; } }
   .live .head { font-size: 11px; color: var(--mute); display: flex; gap: 6px; align-items: center; }
   .live .th { color: var(--mute); font-style: italic; white-space: pre-wrap; border-left: 2px solid var(--line); padding-left: 6px; }
   .live .tl { font: 10.5px Consolas, monospace; color: var(--ink); } .live .rs { font: 10.5px Consolas, monospace; color: var(--mute); white-space: pre-wrap; padding-left: 10px; }
@@ -412,8 +415,9 @@
     me(prompt + (files.length ? '\n📎 ' + files.map((f) => f.name).join(', ') : ''));
     busy(1); const t0 = Date.now(); const steps = []; let calls = 0, edited = false;
     // live: what the CLI thinks, calls and gets back, as it happens; replaced by the answer when it is done
-    const live = el('div', 'card live'), head = el('div', 'head', cliLabel() + (settings.cliModel ? ' · ' + settings.cliModel : '') + ' · thinking…'), feed = el('div', 'feed');
-    live.appendChild(head); live.appendChild(feed); log.appendChild(live); scroll();
+    const live = el('div', 'card live'), now = el('div', 'now', 'Thinking'), head = el('div', 'head', cliLabel() + (settings.cliModel ? ' · ' + settings.cliModel : '') + ' · starting'), feed = el('div', 'feed');
+    live.appendChild(now); live.appendChild(head); live.appendChild(feed); log.appendChild(live); scroll();
+    const doing = (t) => { if (now.textContent !== t) now.textContent = t; };
     let lastTx = null, runModel = settings.cliModel || '';
     const put = (cls, text) => { const atEnd = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 30; const d = el('div', cls, text); feed.appendChild(d); if (atEnd) feed.scrollTop = feed.scrollHeight; scroll(); return d; };
     const tick = setInterval(() => { head.textContent = cliLabel() + (runModel ? ' · ' + runModel : '') + ' · ' + (calls ? calls + ' tool call' + (calls === 1 ? '' : 's') + ' · ' : '') + secs(t0); }, 1000);
@@ -426,12 +430,12 @@
         const p = await send('cliPoll', { run: start.id });
         for (const e of p.events || []) {
           const tx = (e.text || '').trim();
-          if (e.kind === 'tool') { calls++; if (/edit|run|undo|ops/.test(e.tool || '')) edited = true; steps.push('→ ' + (e.tool || 'tool') + ' ' + tx); $('pillText').textContent = 'Working… ' + (e.tool || ''); put('tl', '→ ' + (e.tool || 'tool') + ' ' + tx); lastTx = null; }
-          else if (e.kind === 'thinking') { steps.push('💭 ' + (tx ? tx.slice(0, 400) : 'thinking')); put('th', tx ? (tx.length > 1200 ? '…' + tx.slice(-1200) : tx) : '💭 thinking… (this CLI keeps the text of its thoughts to itself)'); lastTx = null; }
-          else if (e.kind === 'result') { if (tx) { steps.push('  ← ' + tx.slice(0, 200)); put('rs', '← ' + tx); } lastTx = null; }
+          if (e.kind === 'tool') { doing('Using ' + (e.tool || 'a tool')); calls++; if (/edit|run|undo|ops/.test(e.tool || '')) edited = true; steps.push('→ ' + (e.tool || 'tool') + ' ' + tx); $('pillText').textContent = 'Working… ' + (e.tool || ''); put('tl', '→ ' + (e.tool || 'tool') + ' ' + tx); lastTx = null; }
+          else if (e.kind === 'thinking') { doing('Thinking'); steps.push('💭 ' + (tx ? tx.slice(0, 400) : 'thinking')); put('th', tx ? (tx.length > 1200 ? '…' + tx.slice(-1200) : tx) : '💭 thinking… (this CLI keeps the text of its thoughts to itself)'); lastTx = null; }
+          else if (e.kind === 'result') { doing('Reading the answer'); if (tx) { steps.push('  ← ' + tx.slice(0, 200)); put('rs', '← ' + tx); } lastTx = null; }
           else if (e.kind === 'model') { runModel = e.text; }
-          else if (e.kind === 'delta') { if (e.text) { if (!lastTx) lastTx = put('tx', ''); lastTx.textContent += e.text; } }
-          else if (tx) { steps.push(tx.slice(0, 400)); put('tx', tx); lastTx = null; }
+          else if (e.kind === 'delta') { doing('Writing the answer'); if (e.text) { if (!lastTx) lastTx = put('tx', ''); lastTx.textContent += e.text; } }
+          else if (tx) { doing('Writing the answer'); steps.push(tx.slice(0, 400)); put('tx', tx); lastTx = null; }
         }
         if (p.done) {
           clearInterval(tick); live.remove();

@@ -2,7 +2,7 @@
   "manifest_version": "0.2",
   "name": "nextra-axisvm",
   "display_name": "NextraAxisVM",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Six token-lean tools (view, query, edit, run, undo, memory) for AxisVM, on the model you have open.",
   "long_description": "Talks to AxisVM through PyAxisVM/COM. The NextraAxisVM add-on (installed by the setup, which runs automatically on first use) lets the tools reach an AxisVM you opened yourself. Windows only.",
   "author": { "name": "Tatsuki" },

@@ -5,7 +5,7 @@ Run it by double-clicking Setup.bat. The AI plugin can also start it in the back
   1. uv (Astral's Python manager), installed per user if missing
   2. Python 3.10 + PyAxisVM in %LOCALAPPDATA%\NextraAxisVM\venv (pinned versions, requirements.lock.txt)
   3. comtypes wrapper for the installed AxisVM type library (so the first AI call is fast)
-  4. the NextraAxisVM add-on (NextraAxisVM.dll) into every AxisVM AddOns folder found
+  4. the NextraAxisVM add-on (NextraAxisVM.dll) into the AxisVM versions you choose (all found by default)
   5. checks: Node.js (runs the plugin bridge), AxisVM COM registration
 
 Re-running is safe: finished steps are skipped or refreshed. Progress: %LOCALAPPDATA%\NextraAxisVM\setup-status.json
@@ -13,7 +13,8 @@ Re-running is safe: finished steps are skipped or refreshed. Progress: %LOCALAPP
 param(
     [switch]$Quiet,          # no prompts, no pause (background run from the plugin)
     [switch]$SkipAddon,      # do not copy the add-on
-    [string]$AxisVMDir = ""  # copy the add-on only into this AxisVM folder
+    [string]$AxisVMDir = "", # copy the add-on only into this AxisVM folder
+    [string]$Version = ""    # which AxisVM versions get the add-on: all (default), or names such as "27" or "X8,27"
 )
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
@@ -115,7 +116,27 @@ else {
         if (Test-Path (Join-Path $_.FullName "AxisVMDotNetAddonPluginInterface_v1.0.FW4.dll")) { $targets += $_.FullName }
     }
 }
-$targets = $targets | Sort-Object -Unique
+$targets = @($targets | Sort-Object -Unique)
+# several AxisVM versions: install into all of them, or only the ones chosen (-Version 27, -Version "X8,27", or asked here)
+function VersionName($dir) { (Split-Path -Leaf $dir) -replace '^(?i)axisvm\s*', '' }
+if (-not $AxisVMDir -and $targets.Count -gt 1) {
+    $pick = $Version
+    if (-not $pick -and -not $Quiet) {
+        Say "  AxisVM versions found:"
+        for ($i = 0; $i -lt $targets.Count; $i++) { Say ("    {0}) AxisVM {1}   ({2})" -f ($i + 1), (VersionName $targets[$i]), $targets[$i]) }
+        $pick = Read-Host "  Install into which? Enter = all, or numbers / versions such as 1 or 27 or 1,2"
+    }
+    if ($pick -and $pick.Trim() -notmatch '^(?i)(all|a)$') {
+        $want = $pick.Split(',', ' ', ';') | Where-Object { $_.Trim() } | ForEach-Object { $_.Trim() }
+        $chosen = @()
+        for ($i = 0; $i -lt $targets.Count; $i++) {
+            $name = VersionName $targets[$i]
+            if ($want | Where-Object { $_ -eq [string]($i + 1) -or $_ -ieq $name -or ('AxisVM' + $_) -ieq ($name -replace '\s', '') }) { $chosen += $targets[$i] }
+        }
+        if ($chosen.Count -eq 0) { Say "  '$pick' matches none of them: installing into all." "Yellow" } else { $targets = $chosen }
+    }
+    Say ("  add-on goes into: " + (($targets | ForEach-Object { "AxisVM " + (VersionName $_) }) -join ", "))
+}
 $addonOk = $true; $needRestart = $false
 if ($SkipAddon) { Say "  skipped (-SkipAddon)" }
 elseif (-not $dll) { Say "  WARNING: NextraAxisVM.dll not found next to this setup" "Yellow"; $addonOk = $false }

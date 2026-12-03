@@ -12,7 +12,7 @@ namespace NextraAxisVM
     [ClassInterface(ClassInterfaceType.AutoDispatch)]
     public class Host
     {
-        public const string AddonVersion = "0.2.1";
+        public const string AddonVersion = "0.2.2";
         internal object App;
 
         public string Version() { return AddonVersion; }
