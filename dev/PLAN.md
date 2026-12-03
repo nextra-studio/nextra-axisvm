@@ -125,6 +125,11 @@ See [REPORT_FINAL_2026-12-03.md](REPORT_FINAL_2026-12-03.md): what changed, the 
 - [x] LLM mode: the CLI model is picked from a list, not typed: Codex's own list (its models cache), Claude Code's aliases
       (opus, sonnet, haiku) plus the Anthropic list when a key is saved, the Gemini list when a Gemini key is saved; "Other…"
       for any other id. Changing the CLI clears the model. The panel starts in LLM mode.
+- [x] The model name comes live from the CLI (user, 2026-12-03): every run reads the model the CLI reports (Claude Code's
+      init line, Gemini CLI's init line; Codex: -m or its config.toml "model"), shows it in the live card and the answer,
+      and keeps it per CLI (%APPDATA%\NextraAxisVM\cli-models.txt). The dropdown shows "the CLI's default · <its configured
+      model>" and the last reported model as "used last". Checked with real runs: Codex gpt-6.1-terra, Claude Code
+      claude-opus-5-5 (its settings only say "opus"). Gemini CLI not run here.
 - [x] LLM mode shows the run live while it works: the CLI's thinking (Codex's reasoning summaries; Claude Code only says that it
       thinks, it keeps the text), each tool call and what the tool answered, and the reply as it is written. The answer card
       then replaces it, with the same steps under ▸. Checked in the harness with Codex and Claude Code.
