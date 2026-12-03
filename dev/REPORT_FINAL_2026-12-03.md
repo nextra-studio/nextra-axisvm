@@ -103,6 +103,25 @@ The two tools sit side by side. Both can be attached to the same model.
   Outside AxisVM, the UI thread never paused longer than 47 ms during an analysis.
 - **For other AI apps:** an AI app can put the panel up for you (the add-on's `ShowPanel`).
 
+### Quick, after 0.2.1: built and checked offline, accuracy not measured yet
+- **What it is:** Quick reads a request in your words, picks and fills one AxisVM function, and runs it as one undo step, using a decision API you choose (OpenAI, Gemini or Jev). It uses the same framework as NextraRhinoGh's Quick, adapted for AxisVM:
+  - the model is in metres;
+  - a vertical beam counts as a column and a plate as a slab;
+  - changes are matched by position, because AxisVM renumbers lines after a delete;
+  - nodes and edges created along with a member are not counted as new objects;
+  - supports, loads and combinations are checked against AxisVM's reply, because the geometry does not show them.
+- **How it ships:** the decision code is closed source and comes as a separate file. The panel uses it only when the install contains it. Otherwise Quick says "not in this build", as in 0.2.1. The public packages never contain it, and the packaging script refuses to build if it gets in.
+- **Checked without a key:**
+  - 15 tests against a fake AxisVM that behaves like the engine (renumbering, shared nodes, members stretching, checkpoints, undo);
+  - the real panel page in a browser in three states: no Quick, Quick without a key, and Quick with a key, where the request reached the provider only through the add-on's key proxy;
+  - 64 test requests on a two-bay frame, written before any tuning. Each one's check passes with a hand-written correct answer and fails on the untouched model, and 27 plausible wrong answers (the wrong end, a flipped sign, swapped factors) all fail.
+- **Not measured yet:**
+  - how often it reads requests right;
+  - whether it meets the target of 90 % right in under 1 s;
+  - how it behaves inside AxisVM.
+
+  These need a decision API key and come next.
+
 ### The showcase model, built through the shorthand
 A two-bay steel frame (HEB 200 columns, IPE 300 beams), with load panels on both roof bays carrying 1.5 kN/m² permanent and 3 kN/m² imposed load. It was built with one `edit {ops}` call of 15 lines and one of 5 lines.
 
@@ -132,7 +151,7 @@ A two-bay steel frame (HEB 200 columns, IPE 300 beams), with load panels on both
 
 ## 5. How it was checked
 - **Regression:** `test/regress.py` drives AxisVM through the same tools an AI uses. It has 67 steps, each with a hand value. On the final build (0.2.1) it passed 67/67 on AxisVM 27 with Nexiy's panel open and 67/67 on AxisVM X8; 0.2.0 also passed on AxisVM 27 without the panel. The key store and the proxy's refusals have 18 offline checks (no network calls); the engine has 14 unit tests.
-- **Offline unit tests:** 14 tests of parsers, ops translation, arc geometry and project notes, run without AxisVM.
+- **Offline unit tests:** 14 tests of parsers, ops translation, arc geometry and project notes, run without AxisVM; 16 after Quick's work (element positions and node lists).
 - **Panel harness:** a stand-in window drove the real panel against AxisVM. It built a model, saved it, analysed it and read the reactions, 30 kN as by hand, while timing the UI thread.
 - **Panel inside AxisVM 27:** the panel was opened through the add-on, and shorthand was typed into it as a user would. AxisVM's window was pinged throughout.
 - **Benchmark:** `test/bench_task.py` runs the same request through Codex with only Nextra's tools, five times. The native agent's numbers come from its own token records.
