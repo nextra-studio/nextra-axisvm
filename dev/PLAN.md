@@ -109,5 +109,12 @@ See [REPORT_FINAL_2026-12-03.md](REPORT_FINAL_2026-12-03.md): what changed, the 
       thinks, it keeps the text), each tool call and what the tool answered, and the reply as it is written. The answer card
       then replaces it, with the same steps under ▸. Checked in the harness with Codex and Claude Code.
 - [ ] ui change as api (tool and also automatic when doing api analysis tool then move the tab or so on so that user can see whats happening now.)
-- [ ] in instruction say (also allows user preference) by default if user said add 1kpa or so on then frame only exist then try to always use load panel(need to be planar tho.) insted of llm calculated point loard or so on, but if thats difficult then just use calcluated point load line load allows.
-- [ ] user can seupt but add notification function windows and mac as well so that once finish user knows or if ask back then user knows well. user should be albe to turn on off in setting as well plz.
+- [x] in instruction say (also allows user preference) by default if user said add 1kpa or so on then frame only exist then try to always use load panel(need to be planar tho.) insted of llm calculated point loard or so on, but if thats difficult then just use calcluated point load line load allows.
+- [x] user can seupt but add notification function windows and mac as well so that once finish user knows or if ask back then user knows well. user should be albe to turn on off in setting as well plz.
+- [ ] make one jurnal of tip of use like add preference md in that ath of folder or ask use vision or these things and remember this or so so that stored there or so on. clearly.
+      Done 2026-12-03: SKILL.md "Priority" says area loads on a frame with no slab go on load panels per planar bay (`panel`
+      + `load … pz`), unless the user's preference says line loads or the bay is not planar / closed.
+      Notifications: Settings ▸ Nexiy ▸ "Tell me when a run is done or Nexiy asks" (on by default). A Windows notification when
+      an LLM run ends, when Quick asks back, and when a command takes longer than 4 s, only while another window is in front;
+      a click brings AxisVM and the panel forward. AxisVM is Windows only; the Mac half belongs to NextraRhinoGh (noted in
+      RhinoGh/dev/plan/2026-12-03_from-axisvm.md).

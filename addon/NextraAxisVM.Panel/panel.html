@@ -217,6 +217,8 @@
     <div class="hint" id="nxLevelHint"></div>
     <div class="slide"><label>Size</label><input type="range" min="0" max="2" step="1" id="nxSize"><output id="nxSizeName"></output></div>
     <div class="slide"><label>Speed</label><input type="range" min="0" max="2" step="1" id="nxSpeed"><output id="nxSpeedName"></output></div>
+    <div class="row"><label><input type="checkbox" id="nxNotify"> Tell me when a run is done or Nexiy asks</label></div>
+    <div class="hint">A Windows notification, only while you are in another window.</div>
   </div>
   <div class="pane" id="p-cmd">
     <div class="field"><label>Shorthand</label><div class="seg"><button id="shOn">On</button><button id="shOff">Off</button></div></div>
@@ -383,6 +385,7 @@
       card(r.text || '(no text)', { code: true, err: bad, meta: '1 tool call · ' + secs(t0), undo: !bad && changes(name) });
       pill(bad ? 'Not applied' : (changes(name) ? 'Applied' : 'Ready'), bad ? 'err' : '');
       if (!bad && changes(name)) loadModelLists();
+      if (Date.now() - t0 > 4000) tell(bad ? 'Nexiy: not applied' : 'Nexiy: done in ' + secs(t0), r.text);
     } finally { busy(-1); if (running === 0 && $('pillText').textContent === 'Working…') pill('Ready'); }
   }
 
@@ -416,8 +419,11 @@
         if (p.done) {
           clearInterval(tick); live.remove();
           const meta = calls + ' tool call' + (calls === 1 ? '' : 's') + ' · ' + secs(t0) + ' · ' + cliLabel() + (settings.cliModel ? ' · ' + settings.cliModel : '');
-          if (p.error) { card(p.error, { err: true, meta, steps }); pill('Stopped', 'err'); }
-          else { card(p.final || '(done)', { meta, steps, undo: edited, md: true }); pill(edited ? 'Applied' : 'Ready'); }
+          if (p.error) { card(p.error, { err: true, meta, steps }); pill('Stopped', 'err'); tell('Nexiy: stopped', p.error); }
+          else {
+            card(p.final || '(done)', { meta, steps, undo: edited, md: true }); pill(edited ? 'Applied' : 'Ready');
+            tell(/\?\s*$/.test(p.final || '') ? 'Nexiy asks' : 'Nexiy: done in ' + secs(t0), p.final);
+          }
           break;
         }
       }
@@ -437,6 +443,7 @@
       card(r.text || (r.kind === 'done' ? 'Done.' : 'Nothing done.'), { md: r.kind !== 'error', err: r.kind === 'error', meta: 'Quick · ' + DNAME[d] + ' · ' + secs(t0) + (r.checkpoint ? ' · one undo step' : ''), steps, undo: !!r.checkpoint, onUndo: () => quick && quick.reset() });
       if (r.checkpoint) loadModelLists();
       pill(r.kind === 'error' ? 'Error' : 'Ready', r.kind === 'error' ? 'err' : '');
+      if (r.kind === 'question' || Date.now() - t0 > 4000) tell(r.kind === 'question' ? 'Nexiy asks' : 'Nexiy: done', r.text);
     } catch (e) { card('Quick failed: ' + (e && e.message || e), { err: true }); pill('Error', 'err'); }
     finally { busy(-1); go.disabled = mode === 'quick' && !(quick && hasKey(decider())); }
   }
@@ -671,6 +678,7 @@
     $('cliHow').open = !clis.length; renderCliSteps();
     for (const k of ['Level', 'Size', 'Speed']) { $('nx' + k).value = String(settings['nexiy' + k] ?? (k === 'Level' ? 2 : 1)); }
     showNx();
+    $('nxNotify').checked = (settings.notify || 'on') === 'on';
     renderKeys(); inUse();
   }
   $('qProv').onchange = async () => { await send('assistantSet', { decider: $('qProv').value }); settings.decider = $('qProv').value; inUse(); };
@@ -726,6 +734,9 @@
         : cliLabel() + ' works: it answered "' + String(p.final || '').trim().slice(0, 30) + '" in ' + secs(t0) + '.';
     } finally { b.disabled = false; }
   };
+  $('nxNotify').onchange = () => { const v = $('nxNotify').checked ? 'on' : 'off'; settings.notify = v; send('assistantSet', { notify: v }); };
+  // a notification when a run ends (the host shows it only while another window is in front, and only when it is on)
+  const tell = (title, text) => { if ((settings.notify || 'on') === 'on') send('notify', { title, text: String(text || '').replace(/[*_`#>]/g, '').split(String.fromCharCode(10)).find((l) => l.trim()) || '' }).catch(() => {}); };
   // Nexiy: liveliness, size, speed (as NextraRhinoGh's Settings > Nexiy)
   const NX = { level: ['Calm', 'Lively', 'Playful', 'Chaos'], size: ['Small', 'Normal', 'Large'], speed: ['Slow', 'Normal', 'Lively'],
     hint: ['Never moves; blinks only.', 'Little acts in place: snacks, stretches, a wave.', 'Roams and dances while work runs; snacks and routines when idle.', 'Runs all over AxisVM, even when idle now and then.'] };

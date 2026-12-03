@@ -33,6 +33,36 @@ namespace NextraAxisVM.Assistant
     /// </summary>
     internal sealed class PanelForm : Form, IPanelWindow
     {
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+        NotifyIcon _tray;
+
+        /// Windows shows the balloon as a toast (Action Center). Skipped when AxisVM (this process) is the window in front, or
+        /// when the person turned it off (Settings > Nexiy).
+        void Notify(string title, string text)
+        {
+            if (AssistantSettings.Get("notify", "on") != "on") return;
+            uint pid;
+            GetWindowThreadProcessId(GetForegroundWindow(), out pid);
+            if (pid == (uint)System.Diagnostics.Process.GetCurrentProcess().Id) return;
+            try
+            {
+                if (_tray == null)
+                {
+                    Icon icon = null;
+                    try { icon = Icon.ExtractAssociatedIcon(System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName); } catch { }
+                    _tray = new NotifyIcon { Icon = icon ?? SystemIcons.Information, Text = "Nexiy (AxisVM)" };
+                    _tray.BalloonTipClicked += (s, e) => { try { SetForegroundWindow(_owner.Handle); Show(); Activate(); } catch { } };
+                    FormClosed += (s, e) => { try { _tray.Visible = false; _tray.Dispose(); } catch { } };
+                }
+                _tray.Visible = true;
+                text = (text ?? "").Trim();
+                _tray.ShowBalloonTip(8000, string.IsNullOrEmpty(title) ? "Nexiy" : title, text.Length == 0 ? " " : text.Length > 200 ? text.Substring(0, 200) + "…" : text, ToolTipIcon.None);
+            }
+            catch { }
+        }
+
         internal static PanelForm Instance;
         static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = 64 * 1024 * 1024 };
         static readonly HashSet<string> Tools = new HashSet<string> { "view", "query", "edit", "run", "undo", "memory", "ops" };
@@ -238,11 +268,17 @@ namespace NextraAxisVM.Assistant
                         { "cliModel", AssistantSettings.Get("cli_model", "") },
                         { "transcribe", AssistantSettings.Get("transcribe", "off") },
                         { "transcribeModel", AssistantSettings.Get("transcribe_model", "") },
+                        { "notify", AssistantSettings.Get("notify", "on") },
                         { "nexiyLevel", NexiyFigure.Level }, { "nexiySize", NexiyFigure.SizeIndex }, { "nexiySpeed", NexiyFigure.SpeedIndex },
                         { "keys", KeyStore.Saved() },
                         { "hints", KeyStore.Hints() },
                         { "providers", KeyStore.Providers.Select(p => (object)new Dictionary<string, object> { { "id", p }, { "label", KeyStore.Label(p) } }).ToArray() },
                     });
+                    break;
+                case "notify":
+                    // a Windows notification when a run is done or Nexiy asks back, only while the person is in another window
+                    Notify(Str(m, "title"), Str(m, "text"));
+                    Reply(id, new Dictionary<string, object>());
                     break;
                 case "nexiySet":
                 {

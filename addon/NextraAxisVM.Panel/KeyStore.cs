@@ -164,7 +164,7 @@ namespace NextraAxisVM.Assistant
     internal static class AssistantSettings
     {
         internal static string FilePath = Path.Combine(EngineWorker.LocalDir, "assistant.json");
-        public static readonly string[] Keys = { "mode", "decider", "chat", "cli", "cli_model", "transcribe", "transcribe_model" };
+        public static readonly string[] Keys = { "mode", "decider", "chat", "cli", "cli_model", "transcribe", "transcribe_model", "notify" };
         static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
         static readonly object Gate = new object();
 
