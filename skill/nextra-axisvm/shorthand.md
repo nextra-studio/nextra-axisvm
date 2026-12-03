@@ -8,7 +8,7 @@ Units: m, kN, kN/m, kN/m², kNm (`units mm` switches lengths). Points `x,y,z` (a
 
 ## Use it / don't
 - **Use** for: frames, trusses, slabs/walls/shells, sections and materials, supports, releases, loads (nodal, line, partial, trapezoidal, point-on-member, area, temperature), load groups, combinations, edits (set/delete/select/intersect).
-- **Don't** for: springs, gaps, links, edge hinges, diaphragms, eccentricity, semi-rigid releases, support settlement, wind/snow generators, nonlinear analysis, RC design → `run` (Python) or a library script. Arcs, move/copy/mirror, load panels, rigid bodies, steel/timber design members, load groups, load positions, local axes: `query {scope:'docs', filter:'shorthand-more'}`. Rhino geometry with Ax_* attributes → `edit {import:'…json'}` (it also covers eccentricity, springs, edge hinges, coupled DOFs, one-way load panels).
+- **Don't** for: springs, gaps, links, edge hinges, diaphragms, eccentricity, semi-rigid releases, support settlement, wind/snow generators, RC design (geometric nonlinear: `edit {analyze:'nonlinear', analysis_case:'Q'}`) → `run` (Python) or a library script. Arcs, move/copy/mirror, load panels, rigid bodies, steel/timber design members, load groups, load positions, local axes: `query {scope:'docs', filter:'shorthand-more'}`. Rhino geometry with Ax_* attributes → `edit {import:'…json'}` (it also covers eccentricity, springs, edge hinges, coupled DOFs, one-way load panels).
 - Unknown keys and words are rejected, never ignored.
 
 ## Settings

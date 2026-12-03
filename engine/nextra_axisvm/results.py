@@ -4,7 +4,7 @@ import math
 import re
 
 from . import conn
-from .comkit import code as _code
+from .comkit import code as _code, rec as _rec
 from .core import NxError, num, ranges, xyz
 from .filters import select
 from .modeldata import Snapshot, case_id
@@ -34,6 +34,12 @@ def results_query(a, r):
             raise NxError("no combination '%s'" % combo, "combos: " + ", ".join(c for c in snap.combos if c))
         label, by = "combo '%s'" % snap.combos[cid], "LoadCombinationId"
     at = A.atLinearStatic if (a.str("analysis", "linear") or "linear").startswith("lin") else A.atNonLinearStatic
+    # linear results sit at level 0; nonlinear ones at load levels 1..n: the last one is the full load
+    lvl = 0
+    if at != A.atLinearStatic:
+        _, lvl = nl_levels(m, A, cid)
+        if lvl < 1:
+            raise NxError("no nonlinear results for %s" % label, "edit {analyze:'nonlinear', analysis_case:'<case>'} first")
     kind = (a.str("kind", "summary") or "summary").lower()
     if kind not in RESULT_KINDS:
         raise NxError("kind '%s' unknown" % kind, "summary | displacements | reactions | forces | surface | design (envelope: combo:'envelope:uls')")
@@ -44,13 +50,12 @@ def results_query(a, r):
     if filt and N == [] and (L or D):
         N = sorted({snap.lines[i]["n1"] for i in L} | {snap.lines[i]["n2"] for i in L} | {n for i in D for n in snap.domains[i]["poly"]})
     R = m.Results
-    r.line("%s results, %s (m, kN, kNm; displacements mm)" % ("linear" if at == A.atLinearStatic else "nonlinear", label))
+    r.line("%s results, %s (m, kN, kNm; displacements mm)" % ("linear" if at == A.atLinearStatic else "nonlinear (load level %d of %d, the full load)" % (lvl, lvl), label))
     ok = False
     if kind in ("summary", "displacements", "disp"):
         try:
-            res = getattr(R.Displacements, "GetAllNodalDisplacementsBy" + by)(cid, 0, at, A.lbFalse)
-            vals = res[0]
-            if _code(res) > 0 and vals:
+            vals, okc = nodal_displacements(R.Displacements, A, by, cid, lvl, at, len(snap.nodes) - 1)
+            if okc and vals:
                 ok = True
                 sel = [(i, vals[i - 1]) for i in N if i - 1 < len(vals)]
                 for comp in ("ex", "ey", "ez", "eR"):
@@ -68,7 +73,7 @@ def results_query(a, r):
         rows = []
         if snap.nsup:
             try:
-                res = getattr(R.Forces, "GetAllNodalSupportForcesBy" + by)(cid, 0, at)
+                res = getattr(R.Forces, "GetAllNodalSupportForcesBy" + by)(cid, lvl, at)
                 vals = res[0]
                 if _code(res) > 0 and vals:
                     sup_node = {}
@@ -86,7 +91,7 @@ def results_query(a, r):
                 r.line("  nodal reactions unavailable: %s" % conn.explain_com_error(e))
         if snap.lsup:
             try:
-                line = _line_support_sum(R.Forces, by, cid, at)
+                line = _line_support_sum(R.Forces, by, cid, at, lvl)
             except Exception as e:
                 r.line("  line support reactions unavailable: %s" % conn.explain_com_error(e))
         if nodal or line:
@@ -105,7 +110,7 @@ def results_query(a, r):
                     r.line("  ns%d n%d: R %s %s %s kN · M %s %s %s kNm" % (sid, n, *[num(x, 2) for x in f]))
     if kind in ("summary", "forces", "lines", "members"):
         try:
-            res = getattr(R.Forces, "GetAllLineForcesBy" + by)(cid, 0, at)
+            res = getattr(R.Forces, "GetAllLineForcesBy" + by)(cid, lvl, at)
             counts, forces = res[0], res[1]
             if _code(res) > 0 and counts:
                 ok = True
@@ -128,7 +133,7 @@ def results_query(a, r):
             r.line("  line forces unavailable: %s" % conn.explain_com_error(e))
     if kind in ("summary", "surface", "domains") and len(snap.domains) > 1:
         try:
-            res = getattr(R.Forces, "GetAllSurfaceForcesBy" + by)(cid, 0, at)
+            res = getattr(R.Forces, "GetAllSurfaceForcesBy" + by)(cid, lvl, at)
             vals = res[0]
             if _code(res) > 0 and vals:
                 ok = True
@@ -360,10 +365,44 @@ def _sane(c):
     return True
 
 
-def _line_support_sum(F, by, cid, at):
+def nl_levels(m, A, cid):
+    """(result case, load levels) of the nonlinear analysis of load case cid. AxisVM numbers its nonlinear result cases
+    1, 2, ... in the order they were run; LoadLevelCount and the result info take that number, not the load case id."""
+    R = m.Results
+    for rc in range(1, 51):
+        try:
+            g = R.GetNonLinearAnalysisParameters(rc, _rec("RNonLinearAnalysis"))
+        except Exception:
+            break
+        p = g[0] if isinstance(g, (list, tuple)) else None
+        if p is None or _code(g) <= 0:
+            break
+        if p.LoadCase == cid:
+            n = R.LoadLevelCount[A.atNonLinearStatic, rc]
+            return rc, n if isinstance(n, int) else 0
+    return 0, 0
+
+
+def nodal_displacements(D, A, by, cid, lvl, at, count):
+    """Every node's displacements at one load level. AxisVM 27's GetAllNodalDisplacements* ignores the load level of
+    nonlinear results (the same values at every level), so those are read node by node; checked on a cantilever column."""
+    if at == A.atLinearStatic:
+        res = getattr(D, "GetAllNodalDisplacementsBy" + by)(cid, lvl, at, A.lbFalse)
+        return res[0], _code(res) > 0
+    get = getattr(D, "GetNodalDisplacementBy" + by)
+    vals = []
+    for i in range(1, count + 1):
+        res = get(i, cid, lvl, at, A.lbFalse)
+        if _code(res) <= 0:
+            return vals, bool(vals)
+        vals.append(res[0])
+    return vals, bool(vals)
+
+
+def _line_support_sum(F, by, cid, at, lvl=0):
     """Total force [kN] of all line supports: the per-section intensities [kN/m] integrated along each section
     (3 points per section: Simpson; otherwise trapezoid). PosX is measured within the section."""
-    res = getattr(F, "GetAllLineSupportForcesBy" + by)(cid, 0, at)
+    res = getattr(F, "GetAllLineSupportForcesBy" + by)(cid, lvl, at)
     counts, vals, pos = res[0], res[1], res[2]
     if _code(res) <= 0 or not counts:
         return None

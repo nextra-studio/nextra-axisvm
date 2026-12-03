@@ -69,7 +69,8 @@ def run(a, r):
         did = True
     if a.has("analyze"):
         EIGEN.clear()
-        EIGEN.update(analysis_case=a.str("analysis_case"), modes=a.get("modes"))
+        EIGEN.update(analysis_case=a.str("analysis_case"), modes=a.get("modes"), increments=a.get("increments"),
+                     geometric=a.get("geometric"))
         analyze(s, a.str("analyze"), a.get("mesh_size"), r)
         did = True
     if a.has("export"):

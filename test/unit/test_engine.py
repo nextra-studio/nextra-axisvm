@@ -237,6 +237,47 @@ class RunChecks(unittest.TestCase):
         self.assertEqual(lint("def broken(:"), ([], None))     # a syntax error is left to exec's own report
 
 
+class Nonlinear(unittest.TestCase):
+    """nonlinear results: the load case maps to AxisVM's own result-case number, and displacements are read node by node
+    (AxisVM 27's bulk read ignores the load level); fakes, no AxisVM needed"""
+
+    class A:
+        atLinearStatic, atNonLinearStatic, lbFalse = 0, 1, 0
+
+    def test_result_case_found_by_load_case(self):
+        from types import SimpleNamespace as NS
+        from nextra_axisvm import results
+        params = {1: 5, 2: 2}                                  # result case -> load case
+
+        class R:
+            LoadLevelCount = {(1, 1): 4, (1, 2): 10}
+            def GetNonLinearAnalysisParameters(self, rc, rec):
+                return [NS(LoadCase=params[rc]), 1] if rc in params else [None, -1]
+        old = results._rec
+        results._rec = lambda name, **kw: None
+        try:
+            self.assertEqual(results.nl_levels(NS(Results=R()), self.A, 2), (2, 10))
+            self.assertEqual(results.nl_levels(NS(Results=R()), self.A, 7), (0, 0))
+        finally:
+            results._rec = old
+
+    def test_nonlinear_displacements_per_node_at_the_level(self):
+        from types import SimpleNamespace as NS
+        from nextra_axisvm import results
+        seen = []
+
+        class D:
+            def GetAllNodalDisplacementsByLoadCaseId(self, cid, lvl, at, wr):
+                return [["bulk"], 3]
+            def GetNodalDisplacementByLoadCaseId(self, i, cid, lvl, at, wr):
+                seen.append((i, lvl)); return [NS(ex=0.001 * i * lvl), "Q", 2]
+        vals, ok = results.nodal_displacements(D(), self.A, "LoadCaseId", 2, 10, 1, 3)
+        self.assertTrue(ok)
+        self.assertEqual([round(v.ex, 3) for v in vals], [0.01, 0.02, 0.03])
+        self.assertEqual(seen, [(1, 10), (2, 10), (3, 10)])
+        self.assertEqual(results.nodal_displacements(D(), self.A, "LoadCaseId", 2, 0, 0, 3), (["bulk"], True))
+
+
 class TaskContext(unittest.TestCase):
     """phase G1: query {scope:'context'} from the skill's own grammar (no AxisVM needed)"""
 

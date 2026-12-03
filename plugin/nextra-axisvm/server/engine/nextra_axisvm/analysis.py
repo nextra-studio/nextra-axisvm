@@ -177,6 +177,56 @@ def eigen(s, kind, r):
     r.line("mode shapes: view {target:'axisvm'} after selecting the result in AxisVM")
 
 
+def nonlinear(s, r):
+    """Geometric nonlinear static analysis of one load case (force control; AxisVM subdivides the members itself), then the
+    last load level's factor, convergence and largest displacement in the reply. Material nonlinearity stays off (it needs
+    nonlinear material laws on the members). Hand-checked on a cantilever column (P-delta amplification 1/(1-P/Pcr))."""
+    a = conn.ax()
+    m = s.model
+    case = EIGEN.get("analysis_case")
+    if not case:
+        raise NxError("nonlinear needs analysis_case:'<load case>'", "edit {analyze:'nonlinear', analysis_case:'Q', increments:10}")
+    cid, _ = k.load_case(m, case, create=False)
+    inc = int(EIGEN.get("increments") or 10)
+    geo = EIGEN.get("geometric")
+    geo = True if geo is None else bool(geo)
+    _check_writable(m.FileName)
+    undo.analysed()
+    p = k.rec("RNonLinearAnalysis", LoadCase=cid, SolutionControl=a.scForce, NodeId=0, Direction=a.aZ, MaxDisplacement=0.0,
+              Increments=inc, Iterations=50, DisplacementConvergenceValue=0.001, ForceConvergenceValue=0.001,
+              WorkConvergenceValue=1e-5, EnableDisplacementConvergence=a.lbTrue, EnableForceConvergence=a.lbTrue,
+              EnableWorkConvergence=a.lbFalse, GeometricNonLinearity=a.lbTrue if geo else a.lbFalse,
+              ReinforcementCalculation=a.lbFalse, StoreLastIncrementOnly=a.lbFalse, ContinueWithoutConvergence=a.lbFalse,
+              IncrementFunctionId=0, MaterialNonLinearity=a.lbFalse, ConsiderCreep=a.lbFalse, ConsiderShrinkage=a.lbFalse)
+    rc = m.Calculation.NonLinearAnalysis(p, a.cuiNoUserInteractionWithAutoCorrectNoShow)
+    code = k.code(rc)
+    if code != a.lbTrue and code != 1:
+        from . import win
+        dlg = win.dialogs(s.pid) if s.pid else []
+        raise NxError("nonlinear analysis failed (%s)%s" % (conn.error_name(code) if isinstance(code, int) else code,
+                                                         "; AxisVM shows: " + "; ".join(t for t, _ in dlg) if dlg else ""),
+                      "check supports and loads; a load above the critical load does not converge (edit {analyze:'buckling'})")
+    from .results import nl_levels, nodal_displacements
+    R = m.Results
+    rc_, n = nl_levels(m, a, cid)
+    if n < 1:
+        raise NxError("nonlinear analysis reported success but left no load levels", "query {scope:'status'}")
+    info = k.rec("RNonLinearAnalysisResultInfo")
+    got = R.GetNonLinearAnalysisResultInfo(rc_, n, info)
+    info = got[0] if isinstance(got, (list, tuple)) else info
+    r.line("nonlinear analysis (%s) of case '%s': %d load levels, last load factor %s, %s" % (
+        "geometric" if geo else "linear-elastic", case, n, num(info.Lambda, 3),
+        "converged" if info.Convergence == a.lbTrue else "NOT converged (the result is not an equilibrium)"))
+    try:
+        vals, _ = nodal_displacements(R.Displacements, a, "LoadCaseId", cid, n, a.atNonLinearStatic, m.Nodes.Count)
+        if vals:
+            i, v = max(enumerate(vals, 1), key=lambda t: t[1].ex ** 2 + t[1].ey ** 2 + t[1].ez ** 2)
+            r.line("  largest displacement: n%d ex %s ey %s ez %s mm" % (i, num(v.ex * 1000, 2), num(v.ey * 1000, 2), num(v.ez * 1000, 2)))
+    except Exception:
+        pass
+    r.line("results: query {scope:'results', case:'%s', analysis:'nonlinear'} (the last load level)" % case)
+
+
 def analyze(s, kind, mesh_size, r):
     a = conn.ax()
     m = s.model
@@ -201,11 +251,11 @@ def analyze(s, kind, mesh_size, r):
             time.sleep(1)
             rc = calc.LinearAnalysis(ui)
     elif kind.startswith("non"):
-        raise NxError("nonlinear analysis needs parameters", "use run with model.Calculation.NonLinearAnalysis(params, %d); see query {scope:'api', filter:'RNonLinearAnalysis'}" % ui)
+        return nonlinear(s, r)
     elif kind.startswith(("vib", "buck")):
         return eigen(s, "vibration" if kind.startswith("vib") else "buckling", r)
     else:
-        raise NxError("analyze: linear | vibration | buckling (nonlinear through run)")
+        raise NxError("analyze: linear | nonlinear | vibration | buckling")
     code = k.code(rc)
     if code != a.lbTrue and code != 1:
         from . import win
