@@ -414,9 +414,9 @@
     // live: what the CLI thinks, calls and gets back, as it happens; replaced by the answer when it is done
     const live = el('div', 'card live'), head = el('div', 'head', cliLabel() + (settings.cliModel ? ' · ' + settings.cliModel : '') + ' · thinking…'), feed = el('div', 'feed');
     live.appendChild(head); live.appendChild(feed); log.appendChild(live); scroll();
-    let lastTx = null;
+    let lastTx = null, runModel = settings.cliModel || '';
     const put = (cls, text) => { const atEnd = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 30; const d = el('div', cls, text); feed.appendChild(d); if (atEnd) feed.scrollTop = feed.scrollHeight; scroll(); return d; };
-    const tick = setInterval(() => { head.textContent = cliLabel() + (settings.cliModel ? ' · ' + settings.cliModel : '') + ' · ' + (calls ? calls + ' tool call' + (calls === 1 ? '' : 's') + ' · ' : '') + secs(t0); }, 1000);
+    const tick = setInterval(() => { head.textContent = cliLabel() + (runModel ? ' · ' + runModel : '') + ' · ' + (calls ? calls + ' tool call' + (calls === 1 ? '' : 's') + ' · ' : '') + secs(t0); }, 1000);
     try {
       const start = await send('cliStart', { cli, prompt, model: settings.cliModel || '', files });
       if (start.error) { live.remove(); card(start.error, { err: true }); pill('Not applied', 'err'); return; }
@@ -429,12 +429,15 @@
           if (e.kind === 'tool') { calls++; if (/edit|run|undo|ops/.test(e.tool || '')) edited = true; steps.push('→ ' + (e.tool || 'tool') + ' ' + tx); $('pillText').textContent = 'Working… ' + (e.tool || ''); put('tl', '→ ' + (e.tool || 'tool') + ' ' + tx); lastTx = null; }
           else if (e.kind === 'thinking') { steps.push('💭 ' + (tx ? tx.slice(0, 400) : 'thinking')); put('th', tx ? (tx.length > 1200 ? '…' + tx.slice(-1200) : tx) : '💭 thinking… (this CLI keeps the text of its thoughts to itself)'); lastTx = null; }
           else if (e.kind === 'result') { if (tx) { steps.push('  ← ' + tx.slice(0, 200)); put('rs', '← ' + tx); } lastTx = null; }
+          else if (e.kind === 'model') { runModel = e.text; }
           else if (e.kind === 'delta') { if (e.text) { if (!lastTx) lastTx = put('tx', ''); lastTx.textContent += e.text; } }
           else if (tx) { steps.push(tx.slice(0, 400)); put('tx', tx); lastTx = null; }
         }
         if (p.done) {
           clearInterval(tick); live.remove();
-          const meta = calls + ' tool call' + (calls === 1 ? '' : 's') + ' · ' + secs(t0) + ' · ' + cliLabel() + (settings.cliModel ? ' · ' + settings.cliModel : '');
+          if (p.model) runModel = p.model;
+          const meta = calls + ' tool call' + (calls === 1 ? '' : 's') + ' · ' + secs(t0) + ' · ' + cliLabel() + (runModel ? ' · ' + runModel : '');
+          if (!settings.cliModel) loadCliModels();     // the default's real name is known now
           if (p.error) { card(p.error, { err: true, meta, steps }); pill('Stopped', 'err'); tell('Nexiy: stopped', p.error); }
           else {
             card(p.final || '(done)', { meta, steps, undo: edited, md: true }); pill(edited ? 'Applied' : 'Ready');
@@ -736,12 +739,16 @@
     sel.innerHTML = '<option value="">the CLI\'s default</option>'; $('cliModelFrom').textContent = cli ? 'Reading the models…' : '';
     let r = {};
     try { r = cli ? await send('cliModels', { cli }) : {}; } catch (e) { r = {}; }
-    for (const m of r.models || []) { const o = el('option', null, m.label === m.id ? m.id : m.label + '  ·  ' + m.id); o.value = m.id; sel.appendChild(o); }
+    // live from the CLI: its default from its own settings, and the model it reported on its last run
+    if (r.default || r.used) sel.options[0].textContent = "the CLI's default  ·  " + (r.default || r.used);
+    const ids = new Set((r.models || []).map((m) => m.id));
+    if (r.used && !ids.has(r.used) && r.used !== r.default) { const o = el('option', null, r.used + '  ·  used last'); o.value = r.used; sel.appendChild(o); }
+    for (const m of r.models || []) { const o = el('option', null, (m.label === m.id ? m.id : m.label + '  ·  ' + m.id) + (m.id === r.used ? '  ·  used last' : '')); o.value = m.id; sel.appendChild(o); }
     const other = el('option', null, 'Other…'); other.value = '__other'; sel.appendChild(other);
     const known = [...sel.options].some((o) => o.value === cur);
     sel.value = known ? cur : '__other'; $('cliModelOther').value = known ? '' : cur;
     $('cliOtherRow').hidden = sel.value !== '__other';
-    $('cliModelFrom').textContent = !cli ? '' : (r.models || []).length ? 'From ' + r.from + '.' : 'This CLI gives no list' + (cli === 'gemini' ? ' (save a Gemini key to list its models)' : '') + ': pick its default, or Other….';
+    $('cliModelFrom').textContent = !cli ? '' : (r.models || []).length ? 'From ' + r.from + (r.used ? ', and what ' + cliLabel() + ' reported on its last run' : '') + '.' : r.used ? 'From what ' + cliLabel() + ' reported on its last run.' : 'This CLI gives no list' + (cli === 'gemini' ? ' (save a Gemini key to list its models)' : '') + ': pick its default, or Other….';
   }
   async function setCliModel(v) { await send('assistantSet', { cli_model: v }); settings.cliModel = v; inUse(); }
   $('cliModel').onchange = () => { const v = $('cliModel').value; $('cliOtherRow').hidden = v !== '__other'; if (v === '__other') $('cliModelOther').focus(); else setCliModel(v); };

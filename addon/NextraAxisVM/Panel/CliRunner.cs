@@ -29,6 +29,7 @@ namespace NextraAxisVM.Assistant
             public readonly ConcurrentQueue<Dictionary<string, object>> Events = new ConcurrentQueue<Dictionary<string, object>>();
             public volatile bool Done;
             public string Final = "", Error;
+            public string Cli, Model, Asked;      // Model: what the CLI reports it runs on (live), Asked: the model the panel passed
             public DateTime Started = DateTime.Now;
         }
         static readonly ConcurrentDictionary<string, Run> Runs = new ConcurrentDictionary<string, Run>();
@@ -199,7 +200,8 @@ namespace NextraAxisVM.Assistant
             else throw new InvalidOperationException("unknown CLI " + cli);
             psi.Arguments = string.Join(" ", args.Select(Quote));
 
-            var run = new Run();
+            var run = new Run { Cli = cli, Asked = string.IsNullOrWhiteSpace(model) ? null : model.Trim() };
+            if (cli == "codex") SetModel(run, run.Asked ?? DefaultModel("codex"));      // Codex's stream does not name it
             var id = "cli" + System.Threading.Interlocked.Increment(ref _next);
             Runs[id] = run;
             var p = Process.Start(psi);
@@ -277,6 +279,70 @@ namespace NextraAxisVM.Assistant
             return list;
         }
 
+        // ---- the model, read live: what each run reports, kept per CLI (%APPDATA%\NextraAxisVM\cli-models.txt: cli=model)
+        static readonly string UsedFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "NextraAxisVM", "cli-models.txt");
+
+        static void SetModel(Run r, string m)
+        {
+            m = (m ?? "").Trim();
+            if (m.Length == 0 || m == r.Model) return;
+            r.Model = m;
+            Emit(r, "model", m);
+            try
+            {
+                var d = UsedModels();
+                d[r.Cli] = m;
+                Directory.CreateDirectory(Path.GetDirectoryName(UsedFile));
+                File.WriteAllLines(UsedFile, d.Select(kv => kv.Key + "=" + kv.Value));
+            }
+            catch { }
+        }
+
+        /// <summary>The model each CLI last reported it ran on (cli -> model id).</summary>
+        public static Dictionary<string, string> UsedModels()
+        {
+            var d = new Dictionary<string, string>();
+            try
+            {
+                if (File.Exists(UsedFile))
+                    foreach (var l in File.ReadAllLines(UsedFile)) { var i = l.IndexOf('='); if (i > 0) d[l.Substring(0, i).Trim()] = l.Substring(i + 1).Trim(); }
+            }
+            catch { }
+            return d;
+        }
+
+        /// <summary>The model a CLI uses when none is passed, from its own settings: Codex config.toml "model", Claude Code
+        /// settings.json "model", Gemini CLI settings.json model.name. Null when it does not say (then the CLI's built-in default).</summary>
+        public static string DefaultModel(string cli)
+        {
+            try
+            {
+                var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                if (cli == "codex")
+                {
+                    var dir = Environment.GetEnvironmentVariable("CODEX_HOME");
+                    var f = Path.Combine(string.IsNullOrEmpty(dir) ? Path.Combine(home, ".codex") : dir, "config.toml");
+                    if (!File.Exists(f)) return null;
+                    foreach (var l in File.ReadAllLines(f))
+                    {
+                        if (l.TrimStart().StartsWith("[")) break;           // only the top-level key, not a profile's
+                        var mm = Regex.Match(l, @"^\s*model\s*=\s*""([^""]+)""");
+                        if (mm.Success) return mm.Groups[1].Value;
+                    }
+                }
+                else if (cli == "claude" || cli == "gemini")
+                {
+                    var f = Path.Combine(home, cli == "claude" ? ".claude" : ".gemini", "settings.json");
+                    if (!File.Exists(f)) return null;
+                    var j = Json.Deserialize<Dictionary<string, object>>(File.ReadAllText(f));
+                    var v = Get(j, "model");
+                    return (v as string) ?? (Get(v, "name") as string);
+                }
+            }
+            catch { }
+            return null;
+        }
+
         static string Short(string s, int n) { s = (s ?? "").Trim(); return s.Length == 0 ? null : s.Length > n ? s.Substring(s.Length - n) : s; }
 
         static void Emit(Run r, string kind, string text, string tool = null)
@@ -307,8 +373,10 @@ namespace NextraAxisVM.Assistant
             var type = Get(j, "type") as string;
             if (cli == "claude")
             {
+                if (type == "system" && (Get(j, "subtype") as string) == "init") SetModel(r, Get(j, "model") as string);
                 if (type == "assistant")
                 {
+                    if (r.Model == null) SetModel(r, Get(j, "message", "model") as string);
                     var content = Get(j, "message", "content") as System.Collections.ArrayList;
                     if (content != null)
                         foreach (var c in content)
@@ -348,7 +416,8 @@ namespace NextraAxisVM.Assistant
             }
             else if (cli == "gemini")
             {
-                if (type == "tool_use") Emit(r, "tool", Short(Json.Serialize(Get(j, "parameters")), 160), ToolName(Get(j, "tool_name") as string));
+                if (type == "init") SetModel(r, Get(j, "model") as string);
+                else if (type == "tool_use") Emit(r, "tool", Short(Json.Serialize(Get(j, "parameters")), 160), ToolName(Get(j, "tool_name") as string));
                 else if (type == "message" && (Get(j, "role") as string) == "assistant") { r.Final += Get(j, "content") as string; Emit(r, "delta", Get(j, "content") as string); }
                 else if (type == "tool_result") Emit(r, "result", Head(ResultText(Get(j, "output")), 240));
                 else if (type == "thought" || type == "thinking") Emit(r, "thinking", (Get(j, "content") ?? Get(j, "text") ?? Get(j, "description")) as string);
@@ -365,6 +434,7 @@ namespace NextraAxisVM.Assistant
             Dictionary<string, object> e;
             while (r.Events.TryDequeue(out e)) arr.Add(e);
             var o = new Dictionary<string, object> { { "events", arr }, { "done", r.Done }, { "seconds", (int)(DateTime.Now - r.Started).TotalSeconds } };
+            if (r.Model != null) o["model"] = r.Model;
             if (r.Done)
             {
                 o["final"] = r.Final;

@@ -233,7 +233,12 @@ namespace NextraAxisVM.Assistant
                         var seen = new HashSet<string>();
                         var models = own.Concat(extra).Where(x => seen.Add(x[0]))
                             .Select(x => (object)new Dictionary<string, object> { { "id", x[0] }, { "label", x[1] } }).ToArray();
-                        Reply(id, new Dictionary<string, object> { { "models", models }, { "from", string.Join(" + ", from) } });
+                        string used, def = CliRunner.DefaultModel(cli);
+                        CliRunner.UsedModels().TryGetValue(cli ?? "", out used);
+                        var reply = new Dictionary<string, object> { { "models", models }, { "from", string.Join(" + ", from) } };
+                        if (used != null) reply["used"] = used;        // what the CLI itself reported on its last run
+                        if (def != null) reply["default"] = def;       // what its own settings name as the default
+                        Reply(id, reply);
                     });
                     break;
                 case "cliStart":
