@@ -31,7 +31,7 @@ function pythonPath() { return config().python || path.join(BASE, "venv", "Scrip
 const TOOLS = [
   {
     name: "view",
-    description: "Image of the AxisVM model with an 8x8 grid (A-H x 1-8) and handle tags (n5 node, l12 line, d3 domain). Crowded → per-cell counts, then focus:'C3:E5'. focus also takes handles 'l3 d1' or a filter 'type:beam' (isolate hides the rest). Results: case|combo + result:'deformed'|'Nx'|'Vz'|'My'|'Mz'. target:'axisvm' = screenshot of AxisVM's own window (its result displays).",
+    description: "Image of the AxisVM model with an 8x8 grid (A-H x 1-8) and handle tags (n5 node, l12 line, d3 domain). Crowded → per-cell counts, then focus:'C3:E5'. focus also takes handles 'l3 d1' or a filter 'type:beam' (isolate hides the rest). Results: case|combo + result:'deformed'|'Nx'|'Vz'|'My'|'Mz'. target:'axisvm' = screenshot of AxisVM's own window (its result displays). For how it looks or is arranged; numbers come from query, and an edit's reply already lists what changed.",
     inputSchema: { type: "object", properties: {
       target: { type: "string", enum: ["model", "axisvm"] },
       view: { type: "string", description: "iso|top|front|back|left|right (axisvm: front|top|side|persp)" },

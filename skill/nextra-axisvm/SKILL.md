@@ -23,7 +23,7 @@ The session binds to one AxisVM. With several open, call `query {scope:'instance
 
 ## Session start
 1. `memory {action:'list'}` returns the user's preferences, workflows, learned rules and scripts. **Follow them; they override this skill.** If a workflow's `when:` matches the request, read it: `query {scope:'docs', filter:'workflows/<name>'}`.
-2. Look before you edit. `query {}` (summary) is cheap. Use `view` when position or shape matters.
+2. Look before you edit: `query` for facts (positions, sizes, sections, loads, results). Its numbers are exact, a picture is not; `query {}` (summary) is cheap. Call `view` on your own only when the request is about how the structure looks or is arranged ("the left bay", "does it look right", a sketch or photo to compare), once after building or importing something whose form matters, and to show results the user asked to see. Not after every edit: the edit reply already lists what changed. (Measured in NextraRhinoGh: looking at every placement made exact work worse.)
 3. When the user states a lasting preference (design code, sections, naming, report style), save it: `memory {action:'save_pref', text:'key: value'}`. After a reusable procedure succeeds, `save_workflow`.
 4. **Project facts go in the project note, not the preferences:** codes, consequence class, materials, loads chosen, decisions and open questions of THIS model: `memory {action:'save_project', section:'Decisions', text:'…'}`. `memory list` shows the note of the open model; it follows the model on save-as.
 
