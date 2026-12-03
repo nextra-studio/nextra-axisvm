@@ -125,7 +125,7 @@ A two-bay steel frame (HEB 200 columns, IPE 300 beams), with load panels on both
 | **"Model.axs" trap:** AxisVM names a new model `Model.axs` in the last folder used, and an analysis saves there. | Guarded since 2 December: a new model is not analysed until it is saved elsewhere. |
 
 ## 5. How it was checked
-- **Regression:** `test/regress.py` drives AxisVM through the same tools an AI uses. It has 67 steps, each with a hand value. On the final build it passed 67/67 on AxisVM 27, both without and with Nexiy's panel open.
+- **Regression:** `test/regress.py` drives AxisVM through the same tools an AI uses. It has 67 steps, each with a hand value. On the final build it passed 67/67 on AxisVM 27, both without and with Nexiy's panel open, and 67/67 on AxisVM X8.
 - **Offline unit tests:** 14 tests of parsers, ops translation, arc geometry and project notes, run without AxisVM.
 - **Panel harness:** a stand-in window drove the real panel against AxisVM. It built a model, saved it, analysed it and read the reactions, 30 kN as by hand, while timing the UI thread.
 - **Panel inside AxisVM 27:** the panel was opened through the add-on, and shorthand was typed into it as a user would. AxisVM's window was pinged throughout.
