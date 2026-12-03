@@ -65,3 +65,11 @@ await wait(300); log('  grid click: ' + wizText());
 check(/points: \(/.test(wizText()), 'a click on empty space places a point');
 await type('u', 300); check(!/points: \(/.test(wizText()), 'u takes the last point back');
 await esc();
+// 7. Space on an empty line is Enter (repeats the last command); Up brings back what was typed
+const key = async (k) => { $('t').dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true })); await wait(400); };
+$('t').value = ''; await key(' '); await wait(2200);
+check(/^column/.test(wizText()), 'Space on an empty line repeats the last command');
+await esc();
+$('t').value = ''; await key('ArrowUp');
+check($('t').value.length > 0, 'Up brings back the last typed line ("' + $('t').value + '")');
+$('t').value = '';

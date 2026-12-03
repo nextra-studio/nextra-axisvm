@@ -621,6 +621,7 @@
     e.preventDefault();
     const text = t.value.trim();
     if (go.disabled) return;
+    if (mode === 'cmd') remember(text);
     if (wiz) { t.value = ''; grow(); hideSug(); wizAnswer(text); return; }
     if (!text) { if (mode === 'cmd' && lastCmd) wizStart(lastCmd); return; }       // Enter on an empty line repeats the last command
     if (mode === 'cmd' && wizStart(text)) { t.value = ''; grow(); hideSug(); return; }
@@ -641,7 +642,18 @@
       wizEnd('cancelled'); return;                                                     // then the command
     }
     if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('f').requestSubmit(); }
+    // as Rhino: Space on an empty Command line is Enter (next step, done, or repeat the last command)
+    else if (e.key === ' ' && mode === 'cmd' && !t.value) { e.preventDefault(); $('f').requestSubmit(); }
+    // Up / Down: what was typed before (Command mode), as StructureWeb
+    else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && mode === 'cmd' && !t.value.includes('\n') && typed.length) {
+      e.preventDefault();
+      typedAt = Math.max(0, Math.min(typed.length, typedAt + (e.key === 'ArrowUp' ? -1 : 1)));
+      t.value = typed[typedAt] || ''; grow();
+    }
   });
+  const typed = [];
+  let typedAt = 0;
+  const remember = (v) => { if (v && typed[typed.length - 1] !== v) { typed.push(v); if (typed.length > 80) typed.shift(); } typedAt = typed.length; };
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && current) { send('cliCancel', { run: current }); pill('Stopping…', 'busy'); } });
 
   // ---- settings view

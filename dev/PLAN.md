@@ -100,7 +100,7 @@ See [REPORT_FINAL_2026-12-03.md](REPORT_FINAL_2026-12-03.md): what changed, the 
             newest; Esc in layers (the text, the picks, the command)
       - [x] checked in the harness on AxisVM 27 (NEXIY_HARNESS_JS=test script): 12 of 12 (typed and relative points, a
             node click, a grid click, Undo, preselection, live selection, Enter repeats, Esc)
-      - [ ] Space as Enter, and Up/Down through the typed history, as StructureWeb
+      - [x] Space as Enter on an empty line, and Up/Down through the typed history, as StructureWeb (harness 14 of 14)
 - [x] CLI settings as in NextraRhinoGh: per CLI (Claude Code, Codex, Gemini CLI) its model, whether it is installed and
       signed in, its path and version, and a "test" button; today the panel only picks which CLI LLM mode uses
 - [x] give info of these refactor to nextra.rhinogh as well and update or if thats better then hybrid or both consinstat style of ui and settings of connections well plz.
