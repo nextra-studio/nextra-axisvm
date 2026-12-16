@@ -10,7 +10,7 @@ const os = require("os");
 const { spawn } = require("child_process");
 const readline = require("readline");
 
-const VERSION = "0.2.9";
+const VERSION = "0.2.10";
 const MODE = (process.env.NEXTRA_MODE || "full").toLowerCase();
 // ops (typed function menu for the decision-API assistant) is off the default tool list: every listed tool's schema is
 // paid in tokens by every session. NEXTRA_OPS=1 lists it (the assistant panel, tests, or a user who wants it).
@@ -23,7 +23,11 @@ const ENGINE = first([path.join(__dirname, "engine"), path.join(__dirname, "..",
 const SETUP = first([path.join(__dirname, "setup", "setup.ps1"), path.join(__dirname, "..", "..", "setup", "setup.ps1")]);
 
 // where this bridge and its engine are: the AxisVM add-on's panel starts its own worker and the person's CLI from here
-try { fs.mkdirSync(BASE, { recursive: true }); fs.writeFileSync(path.join(BASE, "bridge.json"), JSON.stringify({ bridge: __filename, engine: ENGINE || "" })); } catch {}
+// (not from a temporary folder: an install's staging copy is deleted afterwards and the panel then finds no bridge)
+const TEMPORARY = /[\\/](\.tmp|temp|tmp)[\\/]/i.test(__filename) || __filename.toLowerCase().startsWith(require("os").tmpdir().toLowerCase());
+if (!TEMPORARY) {
+  try { fs.mkdirSync(BASE, { recursive: true }); fs.writeFileSync(path.join(BASE, "bridge.json"), JSON.stringify({ bridge: __filename, engine: ENGINE || "" })); } catch {}
+}
 
 function config() { try { return JSON.parse(fs.readFileSync(path.join(APPDATA, "NextraAxisVM", "config.json"), "utf8").replace(/^﻿/, "")); } catch { return {}; } }
 function pythonPath() { return config().python || path.join(BASE, "venv", "Scripts", "python.exe"); }
