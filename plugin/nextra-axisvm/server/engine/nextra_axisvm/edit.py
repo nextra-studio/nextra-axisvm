@@ -128,6 +128,7 @@ class Ctx:
         self.nodes = None
         self.created = {"l": [], "d": [], "n": []}
         self.split_mark = 0
+        self.split_early = 0                 # lines split before an op drew its own (reported with that op)
         self.groups = {}                     # load group name -> id (made in this call)
         self.case_groups = {}                # case name -> load group name (case X group=Y)
 
@@ -245,12 +246,15 @@ def apply_ops(s, text, r, atomic=False, dry=False):
 def apply_line(ctx, line, dry=False):
     """One shorthand line, then split existing lines at the new nodes it made (so later lines see the parts).
     Shared by edit {ops} and the ops tool, so both give the same model for the same action."""
+    ctx.split_early = 0
     res = op(ctx, line, dry)
     if ctx.nodes is not None and len(ctx.nodes.created) > ctx.split_mark and not dry:
-        n = split_existing(ctx)
+        n = split_existing(ctx) + ctx.split_early
         ctx.split_mark = len(ctx.nodes.created)
         if n:
             res = (res + "; " if res else "") + "split %d existing line(s) at new node(s)" % n
+    elif ctx.split_early and not dry:
+        res = (res + "; " if res else "") + "split %d existing line(s) at new node(s)" % ctx.split_early
     return res
 
 
@@ -339,10 +343,16 @@ def repeats(kv, unit):
 
 
 def _bulk_nodes(ctx, P, offs):
-    """All coordinate points of an op (× its @ repeats) created in one COM call before the lines are drawn."""
+    """All coordinate points of an op (× its @ repeats) created in one COM call before the lines are drawn; then
+    existing lines are split at the new nodes BEFORE the op draws its own lines, so an edge lying on an existing line
+    reuses the split piece. (Splitting afterwards left two lines between the same nodes, and AxisVM refuses to mesh
+    that: -100 on all 16 shells of a plate connection, 2026-12-16.)"""
     pts = [(p[0] + o[0], p[1] + o[1], p[2] + o[2]) for o in offs for p in P if isinstance(p, tuple)]
-    if len(pts) > 2:
+    if pts:
         ctx.ni.add_many(pts)
+    if ctx.nodes is not None and len(ctx.nodes.created) > ctx.split_mark:
+        ctx.split_early += split_existing(ctx)
+        ctx.split_mark = len(ctx.nodes.created)
 
 
 def node_of(ctx, p, off=(0, 0, 0)):

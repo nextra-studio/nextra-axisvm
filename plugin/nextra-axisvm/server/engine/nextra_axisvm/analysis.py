@@ -37,15 +37,35 @@ def mesh(s, spec, r, size=None):
         m.SelectAll(a.lbFalse)
         for did in ids:
             m.Domains.Selected[did] = a.lbTrue
-        res = m.Domains.GenerateMeshOnSelectedDomains(p)
+        stop, asked = _answer_no_while(s)
+        try:
+            res = m.Domains.GenerateMeshOnSelectedDomains(p)
+        finally:
+            stop.set()
     finally:
         _restore_selection(m, keep)
     done = [d for d in ids if m.Domains.Item[d].MeshExists]
     failed = [d for d in ids if d not in done]
     if failed:
-        bad = [x for x in (res[-2] if isinstance(res, tuple) and len(res) > 1 and isinstance(res[-2], (list, tuple)) else ()) if x]
-        r.line("mesh failed for %s%s" % (ranges(failed, "d"), ": check lines " + " ".join("l%d" % x for x in bad) +
-                                         " (overlapping or unconnected; try ops 'intersect')" if bad else " (%s)" % (res,)))
+        # GenerateMeshOnSelectedDomains -> [params, ErrorCodes, ErrorPoints, ErrorLines, code] (a list on X8)
+        seq = list(res) if isinstance(res, (list, tuple)) else []
+        bad = sorted({int(x) for x in (seq[-2] if len(seq) > 1 and isinstance(seq[-2], (list, tuple)) else ()) if x})
+        rc = seq[-1] if seq else res
+        try:
+            dup = overlapping_lines(m, bad or None)
+        except Exception:                      # the hint is a help; never hide the failure behind it
+            dup = []
+        msg = "mesh failed for %s (AxisVM %s)" % (ranges(failed, "d"), rc)
+        if asked:
+            msg += "; AxisVM asked 'Continue meshing?' (overlapping lines without a node) and was answered No"
+        if dup:
+            msg += ("; lines lying on each other: %s. AxisVM will not mesh across overlapping lines (intersect does "
+                    "not merge them): delete one line of each pair and its surfaces, then redraw those surfaces from "
+                    "the existing nodes (shell n1 n4 n23 …) so they share one edge line"
+                    % ", ".join("l%d/l%d (%s m)" % (x, y, num(o)) for x, y, o in dup[:12]))
+        elif bad:
+            msg += ": AxisVM names lines %s (overlapping or unconnected; try ops 'intersect')" % " ".join("l%d" % x for x in bad[:30])
+        r.line(msg)
     if done:
         r.line("meshed %s%s (size %s m)" % (ranges(done, "d"), " together" if len(done) > 1 else "", num(size)))
     return done
@@ -85,6 +105,70 @@ def _restore_selection(m, sel):
         m.Refresh()
     except Exception:
         pass
+
+
+def _answer_no_while(s):
+    """While the mesh call runs, answer AxisVM's Yes/No question ('Domain contains overlapping internal lines without
+    intersection node. Continue meshing?') with No: unanswered it blocks AxisVM and the call for ever (seen
+    2026-12-16), and Yes meshes across the overlap. Returns (stop event, [answered])."""
+    import threading
+    from . import win
+    stop, asked = threading.Event(), []
+    pid = getattr(s, "pid", None)
+    if not pid:
+        return stop, asked
+
+    def run():
+        while not stop.wait(0.5):
+            try:
+                for hwnd, title, cls, buttons, _ in win.dialog_details(int(pid)):
+                    if cls == "TfrmAxMeN" and sorted(b.lower() for b in buttons) == ["no", "yes"]:
+                        win.click(int(pid), "No")
+                        asked.append(hwnd)
+            except Exception:
+                pass
+    threading.Thread(target=run, daemon=True).start()
+    return stop, asked
+
+
+def overlapping_lines(m, only=None, tol=1e-4):
+    """[(line, line, overlap m)] of straight lines lying on each other over a length (the same two nodes, or one
+    over part of the other without a node there): AxisVM will not mesh a domain across them. `only`: check these."""
+    n = m.Lines.Count
+    if not n:
+        return []
+    data = m.Lines.BulkGetLineData(list(range(1, n + 1)))[0]
+    nn = m.Nodes.Count
+    P = {i: (c.x, c.y, c.z) for i, c in enumerate(m.Nodes.BulkGetCoord(list(range(1, nn + 1)))[0], 1)} if nn else {}
+    segs = [(lid, P.get(L.NodeId1), P.get(L.NodeId2)) for lid, L in enumerate(data, 1) if L.GeomType == 0]
+    segs = [(lid, a, b) for lid, a, b in segs if a and b]
+    want = set(only) if only else None
+    out, seen = [], set()
+    for lid, a, b in segs:
+        if want is not None and lid not in want:
+            continue
+        d = [b[i] - a[i] for i in range(3)]
+        ln = sum(x * x for x in d) ** 0.5
+        if ln < tol:
+            continue
+        u = [x / ln for x in d]
+        for lid2, c, e in segs:
+            if lid2 == lid or (min(lid, lid2), max(lid, lid2)) in seen:
+                continue
+            ts = []
+            for q in (c, e):                                  # both ends of the other line on this line's axis
+                w = [q[i] - a[i] for i in range(3)]
+                t = sum(w[i] * u[i] for i in range(3))
+                off = sum((w[i] - t * u[i]) ** 2 for i in range(3)) ** 0.5
+                if off > tol:
+                    break
+                ts.append(t)
+            else:
+                ov = min(ln, max(ts)) - max(0.0, min(ts))
+                if ov > tol:
+                    seen.add((min(lid, lid2), max(lid, lid2)))
+                    out.append((min(lid, lid2), max(lid, lid2), ov))
+    return sorted(out)
 
 
 def default_mesh_size(s, did):

@@ -26,7 +26,7 @@ beam   0,0,3.5 6,0,3.5 start=hinge end=hinge axis=y      # end releases; axis = 
 slab   0,0,3.5 12,0,3.5 12,6,3.5 0,6,3.5 t=0.25 mat=C30/37   # plate · shell · wall · membrane; or from lines: shell l1 l2 l3 l4 t=0.2
 hole   d1 2,2,3.5 3,2,3.5 3,3,3.5 2,3,3.5
 ```
-Members are split at existing nodes and existing lines at new nodes, so everything connects (`split=no` turns off the first). A beam on a slab edge becomes a rib.
+Members are split at existing nodes and existing lines at new nodes, so everything connects (`split=no` turns off the first). A beam on a slab edge becomes a rib. Shells whose edges run along part of an existing edge (plates of a connection) reuse the split pieces, so they mesh together.
 
 ## Supports, releases
 ```
@@ -52,7 +52,7 @@ Positions (`at from to`) start at the member's start node; the reply names it. L
 ```
 set l3 l4 sec=IPE 360      # also mat= type=beam|rib|truss axis=
 delete l3 d2 n7            # AxisVM renumbers the rest: re-query before reusing handles
-select l3 d1 · intersect   # intersect fixes "overlapping lines" mesh errors
+select l3 d1 · intersect   # intersect: lines that CROSS without a node. Lines lying ON each other (mesh error names pairs l3/l37): delete one of each pair and its shells, redraw the shells from the existing nodes (shell n1 n4 n23 n7)
 split l3 n=4               # each line into 4 equal parts · node 0,0,0 6,0,0 makes nodes only
 ```
 
