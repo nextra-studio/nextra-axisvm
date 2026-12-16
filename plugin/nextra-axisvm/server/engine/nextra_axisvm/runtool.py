@@ -189,7 +189,9 @@ def namespace(s, args):
         def __getattr__(self, name):
             return getattr(s.pyapp, name)
 
+    from . import comapi
     return {"__name__": "__nextra_run__", "app": s.app, "model": model, "ax": conn.ax(), "kit": comkit,
+            "api": comapi.Root(s.app, model),
             "pyax": _LazyPyAx(), "h": h, "q": q, "snap": lambda: Snapshot(model), "args": args, "print": print}
 
 

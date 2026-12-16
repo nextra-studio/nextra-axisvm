@@ -7,7 +7,8 @@ query {scope:'api', filter:...}
   RRecord / EEnum   -> fields / values ('RLoadBeamDistributed', 'ELineType')
   value search      -> enum constant name ('lbTrue', 'ltBeam')
 The index is cached per type-library version in %LOCALAPPDATA%/NextraAxisVM/api-<ver>.json.
-Optional: config "api_text" = path to a text export of the AxisVM COM PDF; matching paragraphs are appended.
+Meanings (what a call does, error codes, record field units) come from AxisVM's COM reference PDF next to its exe
+(comdoc.py, read once per version in the background). Fallback: config "api_text" = a text export of that PDF.
 """
 import json
 import os
@@ -230,11 +231,50 @@ def families(idx, which=None):
     return "\n".join(out)
 
 
+def comdoc():
+    """AxisVM's COM reference (comdoc.py) for the AxisVM in use; {} until it is read (first use starts that)."""
+    try:
+        from . import comdoc as cd, conn
+        return cd.get(conn.typelib_path()) or {}
+    except Exception:
+        return {}
+
+
+_DSTOP = {"a", "an", "the", "of", "in", "on", "to", "for", "and", "or", "is", "by", "with", "at", "it", "be", "as", "e", "g",
+          "get", "set", "value", "index", "number"}
+
+
+def _doc_hits(qw, D):
+    """free-text matches in the descriptions of the COM reference: (score, line). Fields and constants that differ only
+    by a trailing number (lsvSo1 … lsvSo9) are one line."""
+    want = [w for w in dict.fromkeys(qw) if w not in _DSTOP and not w.isdigit()]
+    if not want:
+        return []
+    need = len(want) if len(want) <= 2 else max(2, -(-len(want) * 2 // 3))
+    out, seen = [], set()
+    for table, fmt in (("fields", "record %s: %s"), ("consts", "constant %s: %s"), ("members", "%s: %s")):
+        for key, text in (D.get(table) or {}).items():
+            stem = re.sub(r"\d+$", "", key)
+            if stem in seen:
+                continue
+            dw = set(_words(re.sub(r"\d+", " ", text))) | set(_words(key.split(".")[-1]))
+            n = sum(1 for w in want if w in dw)
+            if n < need:
+                continue
+            seen.add(stem)
+            name = key + ("…" if stem != key else "")
+            if table == "members":           # the reference repeats the signature first: keep the meaning only
+                text = re.sub(r"^.*?\)\s*", "", text, count=1) if ")" in text[:300] else text
+            out.append((2.5 * n - 0.01 * len(text) / 100, fmt % (name, trunc(text, 130 if table == "members" else 120))))
+    return out
+
+
 def search(q, limit=12):
     idx = index()
     q = q.strip()
     out = []
     I, R, E = idx["interfaces"], idx["records"], idx["enums"]
+    D = comdoc()
     if q.lower() in ("families", "family", "overview"):
         return families(idx)
     if q.lower().startswith("family:"):
@@ -249,19 +289,27 @@ def search(q, limit=12):
         for k in hits[:8]:
             for sig in mem[k] or [k + " (write-only)"]:
                 out.append("%s.%s" % (iname, sig))
-        out += _related_types(" ".join(out), R, E)
-        out += _pdf(iname, hits[0])
+        M = D.get("members") or {}
+        # the reference documents some calls under their older name (AllLineSupportForcesBy… for GetAll…, _V15x)
+        base = re.sub(r"_V\d+$", "", hits[0])
+        doc = next((M[k] for k in ("%s.%s" % (iname, n) for n in (hits[0], base, re.sub(r"^Get(?=All)", "", base))) if k in M), None)
+        if doc:
+            out.append("  AxisVM reference: " + trunc(doc, 700))
+        out += _related_types(" ".join(out), R, E, D)
+        if not doc:
+            out += _pdf(iname, hits[0])
         return "\n".join(out)
     for table, label in ((I, "interface"), (R, "record"), (E, "enum")):
         hit = next((k for k in table if k.lower() == q.lower()), None)
         if hit:
             if table is I:
                 ms = sorted(table[hit])
-                return "%s (%d members, AxisVM type library %s):\n%s\nfull signature: query {scope:'api', filter:'%s.<Member>'}" % (
-                    hit, len(ms), idx["version"], ", ".join(ms), hit)
+                intro = (D.get("ifaces") or {}).get(hit)
+                return "%s (%d members, AxisVM type library %s):%s\n%s\nfull signature: query {scope:'api', filter:'%s.<Member>'}" % (
+                    hit, len(ms), idx["version"], ("\n" + trunc(intro, 600)) if intro else "", ", ".join(ms), hit)
             if table is R:
-                return "record %s { %s }" % (hit, ", ".join("%s: %s" % (a, b) for a, b in table[hit]))
-            return "enum %s: %s" % (hit, ", ".join("%s=%s" % (a, b) for a, b in table[hit]))
+                return _record(hit, table[hit], D, 4000)
+            return _enum(hit, table[hit], D, 4000)
     for en, vals in E.items():
         for n, v in vals:
             if n.lower() == q.lower():
@@ -280,7 +328,7 @@ def search(q, limit=12):
             if not s or not (hit or (named and mw & GENERIC)):
                 continue
             if named:
-                s += 1 + bool(mw & GENERIC and iw <= (qs | mw))   # 'add line' -> exactly Lines.Add
+                s += 1 + bool(mw & GENERIC and iw <= (qs | mw)) + 0.3 * ("add" in mw)   # 'add line' -> exactly Lines.Add; Add first
             s -= 0.5 * bool(re.search(r"_V\d+$|_vb$", m)) + 0.1 * len(mw)
             scored.append((s, "%s.%s" % (iname, (sigs or [m])[-1])))
     for rname, f in R.items():
@@ -292,10 +340,22 @@ def search(q, limit=12):
         if s:
             scored.append((s - 0.5, "enum %s: %s" % (ename, trunc(", ".join("%s=%s" % (a, b) for a, b in vals), 140))))
     scored.sort(key=lambda t: -t[0])
-    if not scored:
+    # names first, AxisVM's descriptions fill in: when every word is in a name the ranking stays as it was (one description
+    # line at most); when the names match weakly ("von mises", "contour not closed") the descriptions lead
+    docs = sorted(_doc_hits(qw, D), key=lambda t: -t[0])
+    content = [w for w in dict.fromkeys(qw) if w not in _DSTOP]
+    best = scored[0][0] if scored else 0
+    names = [trunc(x, 230) for s, x in scored[:limit] if s >= best - 2]
+    if not names and not docs:
         return "no API match for '%s'. Try other words, an interface ('IAxisVMLoads') or a record ('RLoadBeamDistributed')." % q
-    best = scored[0][0]
-    lines = [trunc(x, 230) for s, x in scored[:limit] if s >= best - 2]
+    named = best >= 3 * max(1, len(content))
+    shown = " ".join(names)
+    dl = [] if named else [x for _, x in docs if x.split(":", 1)[0].rstrip("…").split(" ")[-1] + "(" not in shown][:3]
+    if named or not dl or best >= docs[0][0]:
+        lines = names + dl
+    else:                                    # names match part of the words: one description first; hardly at all: three
+        lead = dl[:1] if best >= 1.5 * len(content) else dl
+        lines = lead + names[:max(1, limit - len(lead)) if lead is not dl else 3] + [x for x in dl if x not in lead]
     return "\n".join(lines) + "\nfull: query {scope:'api', filter:'Interface.Member'} · records/enums by name"
 
 
@@ -307,13 +367,39 @@ def _fix_iface(name, I):
     raise NxError("no interface '%s'" % name, "e.g. IAxisVMNodes, IAxisVMLines, IAxisVMLoads, IAxisVMDomains")
 
 
-def _related_types(text, R, E):
+def _record(name, fields, D, cap):
+    """record fields with type, and the meaning and unit from AxisVM's COM reference when it is read"""
+    F = D.get("fields") or {}
+    groups = []                              # lsvS1 … lsvS9 of one type: one entry "lsvS1…9"
+    for a, b in fields:
+        m = re.fullmatch(r"(.*?)(\d+)", a)
+        g = groups[-1] if groups else None
+        if m and g and g[0] == m.group(1) and g[2] == b and int(m.group(2)) == g[4] + 1:
+            g[4] = int(m.group(2))
+            continue
+        groups.append([m.group(1) if m else a, a, b, int(m.group(2)) if m else 0, int(m.group(2)) if m else 0])
+    parts = []
+    for stem, first, typ, lo, hi in groups:
+        d = F.get("%s.%s" % (name, first))
+        label = first + ("…%d" % hi if hi > lo else "")
+        d = re.sub(r"\b%d\b" % lo, "n", d) if d and hi > lo else d
+        parts.append("%s: %s%s" % (label, typ, (" (%s)" % trunc(d, 70)) if d else ""))
+    return "record %s { %s }" % (name, trunc(", ".join(parts), cap))
+
+
+def _enum(name, vals, D, cap):
+    C = D.get("consts") or {}
+    return "enum %s: %s" % (name, trunc(", ".join(
+        "%s=%s%s" % (a, b, (" (%s)" % trunc(C[a], 60)) if a in C else "") for a, b in vals), cap))
+
+
+def _related_types(text, R, E, D=None):
     out = []
     for t in sorted(set(re.findall(r"\b([RE][A-Z]\w+)", text))):
         if t in R:
-            out.append("  record %s { %s }" % (t, trunc(", ".join("%s: %s" % (a, b) for a, b in R[t]), 600)))
+            out.append("  " + _record(t, R[t], D or {}, 900 if D else 600))
         elif t in E:
-            out.append("  enum %s: %s" % (t, trunc(", ".join("%s=%s" % (a, b) for a, b in E[t]), 400)))
+            out.append("  " + _enum(t, E[t], D or {}, 600 if D else 400))
     return out
 
 

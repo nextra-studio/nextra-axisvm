@@ -109,7 +109,7 @@ def surface_supports(R, by, cid, lvl, at, sel, snap):
 
 
 def stresses(R, by, cid, lvl, at, sel, snap):
-    """member stresses: normal S, shear V, von Mises Seff over the section's stress points (N/mm2)"""
+    """member stresses: normal S, shear V, von Mises (lsvSo) over the section's stress points (N/mm2)"""
     res = getattr(R.Stresses, "GetAllLineStressesBy" + by)(cid, lvl, at)
     out = {}
     if _code(res) <= 0 or not res[0]:
@@ -129,9 +129,10 @@ def stresses(R, by, cid, lvl, at, sel, snap):
                     continue
                 _put(out, key, "S", sx / 1000.0)
                 _put(out, key, "V", tv / 1000.0)
-                # AxisVM's Seff is 0 unless its own stress check ran (seen on 27): von Mises of the point, sqrt(S² + 3 V²)
-                se = getattr(p, "lsvSeff%d" % j)
-                _put(out, key, "vonMises", (se if _ok(se) and abs(se) > 1e-9 else (sx * sx + 3 * tv * tv) ** 0.5) / 1000.0)
+                # von Mises is lsvSo (AxisVM COM reference; lsvSeff is the NONLINEAR effective stress, 0 after a linear
+                # analysis). Checked on X8 2026-12-16: lsvSo = sqrt(S² + 3 V²) at every point, 80.76 = M/Wel by hand
+                so = getattr(p, "lsvSo%d" % j, None)
+                _put(out, key, "vonMises", (so if so is not None and _ok(so) else (sx * sx + 3 * tv * tv) ** 0.5) / 1000.0)
     return out
 
 

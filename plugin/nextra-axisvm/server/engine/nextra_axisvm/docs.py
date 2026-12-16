@@ -136,9 +136,30 @@ def context(task, max_bytes=4000):
     result_words = re.search(r"\b(max\w*|min\w*|largest|biggest|highest|governing|utili[sz]\w*|stress\w*|reaction\w*|"
                              r"deflection\w*|displacement\w*|pressure|forces?|moments?|shear|tension|compression|results?|"
                              r"envelope|mises|which|how much|what is)\b", (task or "").lower())
-    asks = bool(recipes) and recipes[0][0] >= 2 and bool(result_words) and not build
+    # a question about run code (the COM API): the cheat sheet's rows and gotchas (api/axisvm-com.md) come first
+    code_q = re.search(r"\b(run|python|script|code|com|api|records?|kit|pyaxisvm|comtypes)\b", (task or "").lower())
+    asks = bool(recipes) and recipes[0][0] >= 2 and bool(result_words) and not build and not code_q
+    if code_q:
+        p = os.path.join(sd or "", "api", "axisvm-com.md")
+        rows, head = [], ""
+        if sd and os.path.exists(p):
+            for l in _read(p).splitlines():
+                if l.startswith("#"):
+                    head = l.lstrip("# ").strip()
+                    continue
+                cells = [c.strip() for c in l.strip().strip("|").split("|")]
+                if l.startswith("|") and (len(cells) < 2 or set(cells[0]) <= set("-: ") or cells[0] in ("task", "result")):
+                    continue
+                if l.startswith("|") or l.startswith("- "):
+                    rows.append((hits(head + " " + l), len(rows), trunc(l.strip().strip("|").strip().replace(" | ", ": ", 1), 420)))
+        rdf = Counter(w for h, _, _ in rows for w in h)
+        rows = [(sum(1.0 / rdf[w] for w in h), k, l) for h, k, l in rows if h]
+        rows.sort(key=lambda x: (-x[0], x[1]))
+        if rows:
+            parts.append("run code (docs: api/axisvm-com.md; exact signatures: query {scope:'api', filter:'Interface.Member'}):\n"
+                         + "\n".join(l for _, _, l in rows[:6]))
     if recipes and result_words:
-        parts.append("results / design recipes (docs: results.md, design.md):\n" + "\n".join(x for _, x in recipes[:6]))
+        parts.append("results / design recipes (docs: results.md, design.md):\n" + "\n".join(x for _, x in recipes[:(2 if code_q else 6)]))
     # shorthand: the example lines of the grammar (code blocks), best first
     lines = []
     for name in ("shorthand.md", "shorthand-more.md", "design.md"):
