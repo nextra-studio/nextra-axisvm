@@ -257,6 +257,30 @@ def loads_query(a, r):
         r.line("combo %d '%s' = %s" % (i, snap.combos[i], terms))
     if snap.load_rows is None:
         r.line("(%d loads: too many to list per case)" % snap.nloads)
+    _panels(m, r, a.int("limit", 80))
+
+
+def _panels(m, r, limit):
+    """load panels: outline, one- or two-way, the lines that take the load (AxisVM's own one-way flag is Auto off)"""
+    try:
+        n = m.LoadPanels.Count
+    except Exception:
+        return
+    if not n:
+        return
+    from . import comkit as k
+    a = conn.ax()
+    r.line("load panels: %d (loads on them: load <case> pN pz=…)" % n)
+    for i in range(1, min(n, limit) + 1):
+        try:
+            lp = m.LoadPanels.Item[i]
+            contour = k.panel_lines(lp, "contour")
+            two = int(lp.Auto) == int(a.lbTrue)
+            rec = [] if two else k.panel_lines(lp, "receiving")
+            r.line("  p%d %s on %s%s" % (i, "two-way" if two else "one-way", ranges(contour, "l") or "?",
+                                         "" if two else " → load onto %s" % (ranges(rec, "l") or "?")))
+        except Exception as e:
+            r.line("  p%d: %s" % (i, conn.explain_com_error(e)))
 
 
 # ------------------------------------------------------------------ results

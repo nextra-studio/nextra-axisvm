@@ -519,8 +519,73 @@ def area_load(model, case, did, q, local=False, projected=False):
 def load_panel(model, lids):
     """Two-way load panel on a closed loop of lines (it carries area loads to the members along its edges; no
     stiffness of its own). Returns the panel id. Verified on AxisVM 27: 5 kN/m2 on a 6 x 4 m panel = 120 kN."""
+    # a closed loop: every end node shared by exactly two of the lines (AxisVM answers anything else with a
+    # "Catastrophic failure" COM error, 2026-12-16 on 27)
+    ends = {}
+    for lid in lids:
+        ln = model.Lines.Item[lid]
+        for n in (ln.StartNode, ln.EndNode):
+            ends[n] = ends.get(n, 0) + 1
+    loose = sorted(n for n, c in ends.items() if c != 2)
+    if len(lids) < 3 or loose:
+        raise NxError("load panel: %s is not one closed loop of lines%s" % (
+            " ".join("l%d" % i for i in lids), " (open or branching at n%s)" % ", n".join(str(n) for n in loose[:6]) if loose else ""),
+                      "name the lines around one bay, end to end: panel l1 l2 l3 l4")
+    before = model.LoadPanels.Count
     r = model.LoadPanels.AddFromLineIDs(list(lids))
-    return check(r[-1] if isinstance(r, (list, tuple)) else r, "load panel on %s" % " ".join("l%d" % i for i in lids))
+    pid = check(r[-1] if isinstance(r, (list, tuple)) else r, "load panel on %s" % " ".join("l%d" % i for i in lids))
+    if pid <= before:        # AxisVM hands back the panel already on these lines instead of making a second one
+        raise NxError("load panel p%d is already on these lines: AxisVM allows one panel per outline" % pid,
+                      "load onto it: load <case> p%d pz=… (to change it one-way: delete it first)" % pid)
+    return pid
+
+
+def panel_lines(lp, which):
+    """a load panel's line ids: 'contour' (its outline) or 'receiving' (the lines that take its load; GetLines).
+    GetContourLineIDs has an in/out array: comtypes wants one passed in on some versions."""
+    fn = lp.GetContourLineIDs if which == "contour" else lp.GetLines
+    try:
+        res = fn()
+    except TypeError:
+        res = fn([])
+    ids = res
+    if isinstance(res, (list, tuple)) and res and isinstance(res[0], (list, tuple)):
+        ids = res[0]
+    elif isinstance(res, tuple) and len(res) == 2 and not isinstance(res[0], (int, float)):
+        ids = res[0]
+    try:
+        return [int(x) for x in (ids or ())]
+    except TypeError:
+        return []
+
+
+def load_panel_oneway(model, lids, receiving):
+    """One-way load panel: only `receiving` (lines of its contour) take the load, as AxisVM's own one-way panels and the
+    Rhino import (OneWayPanelBuilder.CreatePanelFromLines): AddFromLineIDs, Auto off, SetLines(receiving), and the
+    SelectedEdge flag of each contour edge. A panel that cannot be set up is deleted, never left two-way."""
+    a = ax()
+    receiving = [int(x) for x in receiving]
+    pid = load_panel(model, lids)
+    try:
+        lp = model.LoadPanels.Item[pid]
+        lp.Auto = a.lbFalse
+        got = lp.SetLines(receiving)
+        n = got[-1] if isinstance(got, (list, tuple)) else got
+        if code(n) != len(receiving):
+            raise NxError("AxisVM rejected the receiving lines of load panel p%d (code %s)" % (pid, n))
+        contour = panel_lines(lp, "contour")
+        if not contour:
+            raise NxError("AxisVM returned no contour for load panel p%d" % pid)
+        want = set(receiving)
+        for i, cl in enumerate(contour, 1):
+            lp.SelectedEdge[i] = a.lbTrue if cl in want else a.lbFalse
+    except Exception:
+        try:
+            model.LoadPanels.Delete(pid)
+        except Exception:
+            pass
+        raise
+    return pid
 
 
 def panel_load(model, case, pid, q, local=False, projected=False):

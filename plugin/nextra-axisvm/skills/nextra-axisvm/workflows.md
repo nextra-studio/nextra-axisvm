@@ -52,3 +52,6 @@ print(len(l), 'columns updated')
 - Out-parameters come back as return values: `coords, rc = model.Nodes.BulkGetCoord([1, 2, 3])`.
 - Records: `r = ax.RLoadNodalForce(); r.LoadCaseId = 2; …; model.Loads.AddNodalForce(r)`.
 - Save a script that worked and will be reused: `run {…, save_as:'columns_to_s355', doc:'Set all columns to S355 HEB300'}`.
+
+## AxisVM's window follows the tools
+AxisVM's own window follows the tools, so the user sees what happens: an edit opens the tab of what it changed (Geometry, Elements, Loads, Mesh, Steel / Timber design), an analysis opens its result (Static eZ on the deformed shape of the newest load's case, the nonlinear one, the first vibration / buckling mode), a results query shows the case it reads, and a design check (`ops {action:'run', fn:'design_check'}` or `query {scope:'results', kind:'design'}`) opens the Steel or Timber design tab on the governing combination. To show something else when the user asks (a tab, My diagrams, slab moments as 3D contours, the top view, wireframe, only the selection): `ops {action:'run', fn:'tab'|'show'|'view'|'show_selected', args:{…}}` (`ops {action:'list'}` lists the choices). The user can turn the automatic part off: `memory {action:'save_pref', text:'follow: off'}`.

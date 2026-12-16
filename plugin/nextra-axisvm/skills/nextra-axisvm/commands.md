@@ -6,8 +6,12 @@ undo step in AxisVM.
 
 ## How the command line works
 
+- **All commands:** type `?` (or `help`) to list every function with what it does; scroll and press Tab to take one.
 - **Start:** type the function name (Tab completes it) and press Enter. You can give values on the same line:
   `beam sec=IPE 300` or `support kind=pinned n5 n6`.
+  - Part of a name finds it too: `load` lists line_load, area_load, point_load …
+  - Other words work as well: `point` → node, `opening` → hole, `polar` / `turn` → rotate, `divide` → split,
+    `erase` → delete, `check` → structure_check, `open` → import.
 - **Points:** type them one at a time and press Enter after each.
   - `x,y,z` in m, or `x,y` (z = 0)
   - `@dx,dy,dz` relative to the last point
@@ -69,7 +73,7 @@ undo step in AxisVM.
 | `case` | create a load case, optionally with the self-weight of all elements | `case G self` | load case G with self-weight |
 | `self_weight` | self-weight of all elements into a load case | `load G self` | self-weight into G |
 | `area_load` | uniform area load on slabs, walls or shells [kN/m²] | `load Q d1 pz=-3` | 3 kN/m² down on slab d1 |
-| `panel` | a two-way load panel on a closed loop of lines | `panel l5-l8` | a load panel on the loop l5-l8 |
+| `panel` | a load panel on a closed loop of lines | `panel l5-l8` | a load panel on the loop l5-l8 |
 | `panel_load` | uniform area load on a load panel [kN/m²] | `load Q p1 pz=-2.5` | 2.5 kN/m² on panel 1 |
 | `line_load` | uniform load along beams or ribs [kN/m] | `load Q l1-l4 qz=-6` | 6 kN/m down on l1-l4 (or type:beam: every beam) |
 | `point_load` | force or moment at nodes, or at a point [kN, kNm] | `load Q n7 fz=-10` | 10 kN down at n7 |
@@ -199,7 +203,9 @@ undo step in AxisVM.
   - `mode` global (default) | local | projected
   - also `case` *
   - example: `load Q d1 pz=-3` (3 kN/m² down on slab d1)
-- **panel**: a two-way load panel on a closed loop of lines: it has no stiffness and hands area loads to the members along its edges (floors and roofs carried by beams). Reply: its number pN. Acts on members/lines.
+- **panel**: a load panel on a closed loop of lines: it has no stiffness and hands area loads to the members along its edges (floors and roofs carried by beams). Two-way by default; one-way spans the short way (the long edges carry it), or along x / y. Reply: its number pN. Acts on members/lines.
+  - `way` two (default) | one
+  - `span` one-way span direction: short (default) | x | y
   - example: `panel l5-l8` (a load panel on the loop l5-l8)
 - **panel_load**: uniform area load on a load panel [kN/m²] (pz < 0 is downward).
   - `panel` * load panel number (pN from 'panel')
@@ -364,17 +370,17 @@ undo step in AxisVM.
 - **tab**: open a tab of AxisVM's window (changes nothing in the model).
   - `name` * the tab: geometry | elements | loads | mesh | static | buckling | vibration | dynamic | steel_design | timber_design | rc_design | masonry | wind | stages
   - example: `tab name=loads` (AxisVM shows the Loads tab)
-- **show**: show a result in AxisVM's window: a displacement, member force or slab force of a case or combination as contours (2D or 3D), iso-lines or diagrams, on the deformed or undeformed shape.
+- **show**: show a result in AxisVM's window: a displacement, member force or slab force of a case or combination as contours (isosurfaces 2D or 3D), on the solid members (3D), iso-lines or diagrams, on the deformed or undeformed shape.
   - `result` ez (default) | ex | ey | er | nx | vy | vz | tx | my | mz | slab_mx | slab_my | slab_mxy | slab_nx | slab_ny | slab_vxz | slab_vyz
   - `of` a case or combination name (default: the newest loaded case)
-  - `display` contour | contour_3d | isolines | diagram | diagram_filled | none (default: diagram for member forces, else contour)
+  - `display` contour (isosurfaces 2D) | contour_3d (isosurfaces 3D) | solid (on the solid members of the line model, 3D) | isolines | diagram | diagram_filled | section_line | section_filled | diagram_avg | contour_avg (averaged) | none (default: diagram for member forces, else contour)
   - `shape` deformed (default) | undeformed
   - `analysis` linear (default) | nonlinear
   - `mode` vibration / buckling: the mode shape to show (with result: vibration or buckling)
   - example: `show result=my of=ULS display=diagram` (My diagrams of ULS in AxisVM)
-- **view**: AxisVM's view: the direction (front, top, side, perspective) and how it is drawn (wireframe = lines only, hidden, rendered = solid).
+- **view**: AxisVM's view: the direction (front, top, side, perspective) and how it is drawn (wireframe = lines only, hidden, rendered = solid sections, textured, solid_result = results on the solid model).
   - `direction` front | top | side | perspective
-  - `render` wireframe | hidden | rendered
+  - `render` wireframe | hidden | rendered | textured | solid_result
   - example: `view direction=top render=wireframe` (top view, lines only)
 - **show_selected**: show only the selected elements in AxisVM's window, or everything again.
   - `only` true (default): only the selection · false: every element

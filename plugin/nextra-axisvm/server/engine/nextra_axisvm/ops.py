@@ -5,7 +5,7 @@ slots (the decision chain's Slot shape), so a decision model can choose and fill
   {action:'list'}                        the menu + the model's units, load cases, combinations, sections, materials
   {action:'elements', limit?, nodes?}    what the assistant may target: handles with type, section, material, selected and
                                          box [[x,y,z lo],[x,y,z hi]] in m; nodes:true lists every node (else one summary)
-  {action:'selection'}                   what is selected in AxisVM now: {n:[ids], l:[ids], d:[ids]} (cheap, to poll)
+  {action:'selection'}                   what is selected in AxisVM now: counts + handle ranges (limit); ids:true = raw lists
   {action:'run', fn, args, targets}      check and run one function: one AxisVM undo step + one checkpoint
   {action:'run', calls:[{fn,args,targets}, …], atomic?}
                                          a BATCH: all calls as ONE undo step + one checkpoint. A target '$2' means what
@@ -228,6 +228,13 @@ def _load(keys, what, point_ok=False):
     return b
 
 
+def _panel(a, t):
+    span = a.get("span") or ""
+    if (a.get("way") or "two") == "two" and span in ("", "short"):
+        return "panel %s" % t
+    return "panel %s %s" % (t, "span=%s" % span if span in ("x", "y") else "oneway")
+
+
 def _panel_load(a, t):
     p = a.get("panel")
     try:
@@ -345,9 +352,12 @@ def _menu():
            [CASE, S("number", "pz", "vertical (global z)", True, "kN/m2"), S("number", "px", "x", True, "kN/m2"),
             S("number", "py", "y", True, "kN/m2"), S("choice", "mode", "global (default) | local | projected", True, values=LOAD_MODE)],
            target="domains", build=_load(("px", "py", "pz"), "kN/m2")),
-        Op("panel", "loads", "a two-way load panel on a closed loop of lines: it has no stiffness and hands area loads "
-           "to the members along its edges (floors and roofs carried by beams). Reply: its number pN", [],
-           target="lines", build=lambda a, t: "panel %s" % t),
+        Op("panel", "loads", "a load panel on a closed loop of lines: it has no stiffness and hands area loads to the "
+           "members along its edges (floors and roofs carried by beams). Two-way by default; one-way spans the short way "
+           "(the long edges carry it), or along x / y. Reply: its number pN",
+           [S("choice", "way", "two (default) | one", True, values=["two", "one"]),
+            S("choice", "span", "one-way span direction: short (default) | x | y", True, values=["short", "x", "y"])],
+           target="lines", build=_panel),
         Op("panel_load", "loads", "uniform area load on a load panel [kN/m²] (pz < 0 is downward)",
            [CASE, S("number", "panel", "load panel number (pN from 'panel')", integer=True),
             S("number", "pz", "vertical (global z)", True, "kN/m2"), S("number", "px", "x", True, "kN/m2"),
@@ -479,21 +489,26 @@ def _menu():
                                                     "dynamic", "steel_design", "timber_design", "rc_design", "masonry", "wind", "stages"))],
            special="ui", batch=False),
         Op("show", "display", "show a result in AxisVM's window: a displacement, member force or slab force of a case or "
-           "combination as contours (2D or 3D), iso-lines or diagrams, on the deformed or undeformed shape",
+           "combination as contours (isosurfaces 2D or 3D), on the solid members (3D), iso-lines or diagrams, on the deformed or "
+           "undeformed shape",
            [S("choice", "result", "ez (default) | ex | ey | er | nx | vy | vz | tx | my | mz | slab_mx | slab_my | slab_mxy | slab_nx | slab_ny | slab_vxz | slab_vyz",
               True, values=("ez", "ex", "ey", "er", "nx", "vy", "vz", "tx", "my", "mz", "slab_mx", "slab_my", "slab_mxy",
                             "slab_nx", "slab_ny", "slab_vxz", "slab_vyz")),
             S("text", "of", "a case or combination name (default: the newest loaded case)", True),
-            S("choice", "display", "contour | contour_3d | isolines | diagram | diagram_filled | none (default: diagram for "
-              "member forces, else contour)", True, values=("contour", "contour_3d", "isolines", "diagram", "diagram_filled", "none")),
+            S("choice", "display", "contour (isosurfaces 2D) | contour_3d (isosurfaces 3D) | solid (on the solid members of the "
+              "line model, 3D) | isolines | diagram | diagram_filled | section_line | section_filled | diagram_avg | contour_avg "
+              "(averaged) | none (default: diagram for member forces, else contour)", True,
+              values=("contour", "contour_3d", "solid", "isolines", "diagram", "diagram_filled", "section_line", "section_filled",
+                      "diagram_avg", "contour_avg", "none")),
             S("choice", "shape", "deformed (default) | undeformed", True, values=("deformed", "undeformed")),
             S("choice", "analysis", "linear (default) | nonlinear", True, values=("linear", "nonlinear")),
             S("number", "mode", "vibration / buckling: the mode shape to show (with result: vibration or buckling)", True, integer=True)],
            special="ui", batch=False),
         Op("view", "display", "AxisVM's view: the direction (front, top, side, perspective) and how it is drawn "
-           "(wireframe = lines only, hidden, rendered = solid)",
+           "(wireframe = lines only, hidden, rendered = solid sections, textured, solid_result = results on the solid model)",
            [S("choice", "direction", "front | top | side | perspective", True, values=("front", "top", "side", "perspective")),
-            S("choice", "render", "wireframe | hidden | rendered", True, values=("wireframe", "hidden", "rendered"))],
+            S("choice", "render", "wireframe | hidden | rendered | textured | solid_result", True,
+              values=("wireframe", "hidden", "rendered", "textured", "solid_result"))],
            special="ui", batch=False),
         Op("show_selected", "display", "show only the selected elements in AxisVM's window, or everything again",
            [S("boolean", "only", "true (default): only the selection · false: every element", True)], special="ui", batch=False),
@@ -523,10 +538,19 @@ def run(a, r):
             try:
                 got = coll.GetSelectedItemIds()
                 ids = got[0] if isinstance(got, tuple) else got
-                out[pre] = [int(i) for i in (ids or ())]
+                out[pre] = sorted(int(i) for i in (ids or ()))
             except Exception:
                 out[pre] = []
-        r.line(json.dumps(out))
+        if a.bool("ids"):                         # the panel's poll: the raw id lists
+            r.line(json.dumps(out))
+            return
+        # for an AI: counts and handle ranges (use them as a filter: 'sel', or 'l3-l9 d2'), never thousands of ids
+        lim = a.int("limit", 0)
+        res = {"count": {p_: len(v) for p_, v in out.items()},
+               "handles": " ".join(x for x in (ranges(out[p_][:lim] if lim else out[p_], p_) for p_ in "nld") if x)}
+        if lim and any(len(v) > lim for v in out.values()):
+            res["note"] = "first %d of each kind; in query/results use filter:'sel' for all of them" % lim
+        r.line(trunc(json.dumps(res), 4000))
         return
     if action != "run":
         raise NxError("unknown action '%s'" % action, "action: list | elements | selection | run")
@@ -767,7 +791,7 @@ def _ui(s, name, args, r):
         return
     if name == "view":
         if not args.get("direction") and not args.get("render"):
-            raise NxError("view: give direction (front | top | side | perspective) and/or render (wireframe | hidden | rendered)")
+            raise NxError("view: give direction (front | top | side | perspective) and/or render (wireframe | hidden | rendered | textured | solid_result)")
         r.line("AxisVM's view: " + follow.set_view(s, args.get("direction"), args.get("render")))
         return
     if name == "show_selected":

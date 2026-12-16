@@ -10,7 +10,7 @@ const os = require("os");
 const { spawn } = require("child_process");
 const readline = require("readline");
 
-const VERSION = "0.2.6";
+const VERSION = "0.2.7";
 const MODE = (process.env.NEXTRA_MODE || "full").toLowerCase();
 // ops (typed function menu for the decision-API assistant) is off the default tool list: every listed tool's schema is
 // paid in tokens by every session. NEXTRA_OPS=1 lists it (the assistant panel, tests, or a user who wants it).
@@ -43,7 +43,7 @@ const TOOLS = [
   },
   {
     name: "query",
-    description: "Text, cheapest first. model: summary → list (filter 'type:beam' 'l3 d1' 'section:IPE*' 'vertical' 'sel' 'bbox:…') → level:'detail'. loads: cases, loads per case (filter 'case:G'), combinations. results: case|combo, kind summary|displacements|reactions|forces|surface|design (steel/timber utilisation); combo:'envelope:uls'|'envelope:sls' = max/min with the governing combination. structure: the frame checked from its numbers (member ends meeting nothing or lying on a member with no node, columns on beams, beams on a level of their own, members placed twice, loose parts with no support); run it after building or changing a structure. catalog: 'IPE 3*' | 'material C30*'. api: the open AxisVM's COM type library ('families' = the whole API by area with Nextra's route; 'family:design'; 'line load'; 'IAxisVMLoads.AddBeamDistributed'; 'RSurfaceAttr'). context: one call for a task (filter: the task in words) → the matching shorthand lines, library scripts and, if needed, API members, under max_bytes. docs, library, status (works while AxisVM is busy; shows dialogs with a screenshot; answer:'<button>' presses it), instances.",
+    description: "Text, cheapest first. model: summary → list (filter 'type:beam' 'l3 d1' 'section:IPE*' 'vertical' 'sel' 'bbox:…') → level:'detail'. loads: cases, loads per case (filter 'case:G'), combinations. results: case|combo, kind summary|displacements|reactions|forces (N Vy Vz T My Mz)|surface|stresses (members, von Mises)|surface_stresses|line_supports|surface_supports|edges (edge hinges)|design (steel/timber utilisation); filter 'sel' = AxisVM's selection; combo:'envelope:uls'|'envelope:sls' = max/min with the governing combination. Recipes per question: docs 'results'. structure: the frame checked from its numbers (member ends meeting nothing or lying on a member with no node, columns on beams, beams on a level of their own, members placed twice, loose parts with no support); run it after building or changing a structure. catalog: 'IPE 3*' | 'material C30*'. api: the open AxisVM's COM type library ('families' = the whole API by area with Nextra's route; 'family:design'; 'line load'; 'IAxisVMLoads.AddBeamDistributed'; 'RSurfaceAttr'). context: one call for a task (filter: the task in words) → the matching shorthand lines, library scripts and, if needed, API members, under max_bytes. docs, library, status (works while a call runs; 'this session's own … call' is your own call still working, NOT AxisVM busy; shows AxisVM dialogs with a screenshot; answer:'<button>' presses it), instances.",
     inputSchema: { type: "object", properties: {
       scope: { type: "string", enum: ["model", "loads", "results", "structure", "catalog", "api", "context", "docs", "library", "status", "instances"] },
       instance: { type: "string", description: "bind this session to the AxisVM with this file open (or pid); sticky; accepted by every tool" },
@@ -210,7 +210,7 @@ rl.on("line", async line => {
         protocolVersion: (params && params.protocolVersion) || "2025-06-18",
         capabilities: { tools: {} },
         serverInfo: { name: "nextra-axisvm", version: VERSION },
-        instructions: "AxisVM via 7 tools. Start with memory {action:'list'}, then query (text) before view/edit. Model edits: edit ops shorthand (query {scope:'docs', filter:'shorthand'}) > library script > run code. Units m, kN. Several AxisVM windows: query {scope:'instances'} then instance:'file.axs' once (sticky). AxisVM busy/dialog: query {scope:'status'}. AxisVM's window (a tab, a result, the view): ops run fn:'tab'|'show'|'view'. After building or changing a structure: query {scope:'structure'} and report what it finds.",
+        instructions: "AxisVM via 7 tools. Start with memory {action:'list'}, then query (text) before view/edit. Model edits: edit ops shorthand (query {scope:'docs', filter:'shorthand'}) > library script > run code. Units m, kN. Several AxisVM windows: query {scope:'instances'} then instance:'file.axs' once (sticky). A question about results: query {scope:'context', filter:'<the question>'} gives the exact call. Slow call or dialog: query {scope:'status'} (its 'own call' line is your call, not AxisVM busy). AxisVM's window (a tab, a result, the view): ops run fn:'tab'|'show'|'view'. After building or changing a structure: query {scope:'structure'} and report what it finds.",
       } });
     } else if (method === "tools/list") {
       out({ jsonrpc: "2.0", id, result: { tools: TOOLS } });
@@ -225,4 +225,10 @@ rl.on("line", async line => {
     if (id !== undefined) out({ jsonrpc: "2.0", id, error: { code: -32603, message: String(e && e.message || e) } });
   }
 });
-rl.on("close", () => { if (worker) try { worker.stdin.end(); } catch {} setTimeout(() => process.exit(0), 300); });
+// the AI app is gone: an idle worker ends on stdin EOF; one still inside a call is killed after a short grace, so it
+// never goes on working AxisVM for nobody while the next session's calls queue behind it (2026-12-16, Codex runs)
+rl.on("close", () => {
+  const w = worker;
+  if (w) try { w.stdin.end(); } catch {}
+  setTimeout(() => { if (w && w.exitCode === null) try { w.kill(); } catch {} process.exit(0); }, w ? 1500 : 300);
+});

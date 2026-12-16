@@ -107,13 +107,21 @@ def _children(hwnd):
     return out
 
 
+# AxisVM's start-up dialogs that show before its main window disables itself (so "modal" does not catch them) but
+# still block every COM call: the licence key choice (X8, 2026-12-16)
+STARTUP_DIALOGS = {"TfrmChooseKey"}
+MAIN_WINDOWS = {"TfrmAxis"}
+
+
 def dialog_details(pid):
     """[(hwnd, title, class, [button captions], [static texts])] of the modal windows of a process."""
     ws = windows(pid)
     modal = any(not en for _, _, _, en in ws)
     out = []
     for hwnd, title, cls, en in ws:
-        if not en or not (modal or cls == "#32770"):
+        if not en or not (modal or cls == "#32770" or cls in STARTUP_DIALOGS):
+            continue
+        if cls in MAIN_WINDOWS or (cls.startswith("WindowsForms") and not title):   # AxisVM itself, our panel host
             continue
         kids = _children(hwnd)
         buttons = [t.replace("&", "") for _, k, t in kids if "button" in k.lower() and t.strip()]

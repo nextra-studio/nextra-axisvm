@@ -53,9 +53,27 @@ def reader(q):
     q.put(None)                                  # stdin closed: bridge is gone
 
 
+def watch_parent():
+    """Ends this worker when the bridge that started it is gone (killed without its children, or crashed): an orphan
+    would go on working AxisVM, and the next session's calls would wait behind it."""
+    try:
+        import ctypes
+        ppid = os.getppid()
+        k = ctypes.windll.kernel32
+        h = k.OpenProcess(0x00100000, False, ppid)          # SYNCHRONIZE
+        if not h:
+            return
+        k.WaitForSingleObject(h, 0xFFFFFFFF)
+        os._exit(3)
+    except Exception:
+        pass
+
+
 def main():
     import comtypes
     comtypes.CoInitialize()
+    threading.Thread(target=watch_parent, daemon=True).start()
+    core.clear_stale_activity()
     q = queue.Queue()
     threading.Thread(target=reader, args=(q,), daemon=True).start()
     send({"id": 0, "ok": True, "text": "ready", "images": [], "pid": os.getpid()})

@@ -32,9 +32,17 @@ RESULTS = {"ex": "rc_d_eX", "ey": "rc_d_eY", "ez": "rc_d_eZ", "er": "rc_d_eR",
            "slab_vxz": "rc_sfVxz", "slab_vyz": "rc_sfVyz"}
 MEMBER_FORCES = {"nx", "vy", "vz", "tx", "my", "mz"}
 DISPLAY = {"contour": "dmIsosurfaces2D", "contour_3d": "dmIsosurfaces3D", "isolines": "dmIsolines",
-           "diagram": "dmDiagram", "diagram_filled": "dmDiagramFilled", "none": "dmNone"}
+           "diagram": "dmDiagram", "diagram_filled": "dmDiagramFilled", "none": "dmNone",
+           # results drawn on the solid (rendered) members of the line model, the section lines, averaged values
+           "solid": "dmSolidModel", "section_line": "dmSectionLine", "section_filled": "dmSectionFilled",
+           "diagram_avg": "dmDiagramAvgVals", "contour_avg": "dmIsosurfacesAvgVals",
+           # AxisVM's own names
+           "isosurface_2d": "dmIsosurfaces2D", "isosurfaces_2d": "dmIsosurfaces2D", "isosurface": "dmIsosurfaces2D",
+           "isosurface_3d": "dmIsosurfaces3D", "isosurfaces_3d": "dmIsosurfaces3D", "contour_2d": "dmIsosurfaces2D",
+           "solid_model": "dmSolidModel", "3d": "dmSolidModel"}
 VIEWS = {"front": "vFront", "top": "vTop", "side": "vSide", "perspective": "vPerspective", "iso": "vPerspective", "3d": "vPerspective"}
-RENDER = {"wireframe": "dWireframe", "lines": "dWireframe", "hidden": "dHidden", "rendered": "dRendered", "solid": "dRendered"}
+RENDER = {"wireframe": "dWireframe", "lines": "dWireframe", "hidden": "dHidden", "rendered": "dRendered", "solid": "dRendered",
+          "textured": "dTextured", "solid_result": "dSolidResult", "results": "dSolidResult"}
 DESIGN_UTIL = {("steel", "uls"): "rc_sd_util_ULS", ("steel", "sls"): "rc_sd_util_SLS",
                ("timber", "uls"): "rc_td_util_ULS", ("timber", "sls"): "rc_td_util_SLS"}
 
@@ -187,7 +195,7 @@ def set_view(s, direction=None, render=None):
     if render:
         d = RENDER.get(str(render).lower())
         if not d:
-            raise NxError("unknown render '%s'" % render, "render: wireframe, hidden, rendered")
+            raise NxError("unknown render '%s'" % render, "render: wireframe, hidden, rendered, textured, solid_result")
         w.Display = getattr(A, d)
         done.append(str(render).lower())
     _refresh(s)

@@ -31,23 +31,23 @@ move l3 d2 n7 dz=0.5                    # the nodes move; members attached to th
 Copies carry geometry and element properties only: supports, loads, releases and local axes are not copied (add them to the new handles the reply names). A move that would bend an arc (one end only) is refused.
 
 ## Steel and timber design
-`design steel l1-l4` (EN 1993) · `design timber l5` (EN 1995) make beams design members; `ky=`/`kz=` are buckling length factors (default 1), `braced` checks the cross-section only. After `edit {analyze:'linear'}`: `query {scope:'results', kind:'design'}` gives each member's utilisation (> 1 fails) with the governing combination, over every ULS combination by default (or `case:`/`combo:`). Timber uses AxisVM's load-duration and service-class settings (medium-term: kmod 0.8 by default). Checked: braced IPE 300 0.305 = M/(Wpl fy); GL 24h 0.358 by hand. RC design: `run`.
+`design steel l1-l4` (EN 1993) · `design timber l5` (EN 1995) · `design steel type:column ky=0.7` (a filter works too) make beams design members (all settings: design.md); `ky=`/`kz=` are buckling length factors (default 1), `braced` checks the cross-section only. After `edit {analyze:'linear'}`: `query {scope:'results', kind:'design'}` gives each member's utilisation (> 1 fails) with the governing combination, over every ULS combination by default (or `case:`/`combo:`). Timber uses AxisVM's load-duration and service-class settings (medium-term: kmod 0.8 by default). Checked: braced IPE 300 0.305 = M/(Wpl fy); GL 24h 0.358 by hand. RC design: `run`.
 
 ## Load panels and rigid bodies
 ```
 panel l1-l4            # two-way load panel on a closed loop of lines (no stiffness): reply 'load panel p1'
+panel l1-l4 oneway     # one-way: spans the short way, so the long edges carry it · span=x | span=y · onto=l1,l3
 load Q p1 pz=-5        # area load on it [kN/m2], carried to the members along its edges (local / projected flags work)
 line 0,0,3 6,0,3       # a plain line (no element) …
 rigid l3               # … made a rigid body: the column heads move together, rotations included
 ```
-Checked on AxisVM 27: 5 kN/m² on a 6 × 4 m panel gives ΣRz = 120 kN (30 per corner); two 3 m fixed columns tied by `rigid` share 10 kN as 5 + 5 with base M = 7.5 kNm.
+One panel per outline (a second one on the same lines is refused; `query {scope:'loads'}` lists the panels, one- or two-way, and the lines that take the load). Checked on AxisVM 27 and X8: 5 kN/m² on a 6 × 4 m panel gives ΣRz = 120 kN; one-way: 30 kN shear at each end of the 6 m beams (10 kN/m) and none in the 4 m ones; two-way: 10 kN in the 4 m ones (triangles); two 3 m fixed columns tied by `rigid` share 10 kN as 5 + 5 with base M = 7.5 kNm.
 Not offered: **diaphragms** (`model.Diaphragm` adds them, but AxisVM 27 R1b then stops the analysis with "I/O Error … TModel.Create"; use `rigid`, or define the diaphragm in AxisVM) and **edge hinges through COM** (`EdgeConnections.Add`/`Add_V172` return success, but a two-span plate gave the same results with and without; check edge hinges in AxisVM's own view).
 
 ## Not in the shorthand: where to go
 | Need | Use |
 |---|---|
 | eccentricity, semi-rigid (spring) releases, springs, gaps, links, edge hinges, diaphragms, coupled DOFs | `run` (Python, `query {scope:'api'}`), or Rhino import with Ax_Eccentricity / Ax_Release / Ax_Stiffness / Ax_CoupledDOF |
-| one-way load panels (two-way: `panel` above) | Rhino import (Ax_SpanDirection) or `run` |
 | support settlement, temperature gradient, moving loads, seismic, wind/snow generators | `run` |
 | ellipse arcs, curved surfaces | Rhino import or `run` |
 | vibration, buckling | `edit {analyze:'vibration'|'buckling', analysis_case}` |

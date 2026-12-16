@@ -4,7 +4,7 @@ import os
 import re
 import time
 
-VERSION = "0.2.6"
+VERSION = "0.2.7"
 APPDIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "NextraAxisVM")
 LOCALDIR = os.path.join(os.environ.get("LOCALAPPDATA") or APPDIR, "NextraAxisVM")
 ENGINE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -218,6 +218,23 @@ def dispatch(tool, args):
 
 
 
+def clear_stale_activity(age_s=300):
+    """At worker start: an activity marker still "1" after 5 minutes belongs to a worker that was killed mid-call (the
+    end of dispatch never ran), and Nexiy would roam for up to 30 minutes. A live call this long is rare. Never raises."""
+    try:
+        d = os.path.join(os.environ.get("APPDATA", ""), "NextraAxisVM", "instances")
+        for f in os.listdir(d):
+            p = os.path.join(d, f)
+            if f.startswith("activity-") and time.time() - os.path.getmtime(p) > age_s:
+                with open(p) as h:
+                    busy = h.read().strip() == "1"
+                if busy:
+                    with open(p, "w") as h:
+                        h.write("0")
+    except Exception:
+        pass
+
+
 def status(args=None):
     """Runs on the reader thread: no COM. Busy state, bound instance, AxisVM dialogs (with screenshots);
     args {answer:'Yes'} presses that button in AxisVM's dialog. Returns (text, images)."""
@@ -228,7 +245,10 @@ def status(args=None):
         spec = str(args["instance"]).strip()
         STATE["bound"] = {"pid": int(spec)} if spec.isdigit() else {"file": spec}
     if BUSY.get("tool"):
-        out.append("busy: %s for %.0fs" % (BUSY["tool"], time.time() - (BUSY.get("since") or time.time())))
+        # this session's OWN call, still running (the worker does one call at a time): not AxisVM being busy
+        out.append("busy: this session's own %s call has run %.0fs (one call at a time; the next waits for it). AxisVM itself "
+                   "is not busy unless a dialog is listed below. A large model's results can take minutes: wait for it, or "
+                   "next time ask for less (kind:'forces', a filter, one combination)." % (BUSY["tool"], time.time() - (BUSY.get("since") or time.time())))
     else:
         out.append("idle")
     pid = (STATE.get("bound") or {}).get("pid")

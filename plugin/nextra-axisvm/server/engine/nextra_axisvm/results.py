@@ -2,8 +2,9 @@
 combinations (split out of query.py, phase R)."""
 import math
 import re
+import time
 
-from . import conn
+from . import conn, resultkinds
 from .comkit import code as _code, rec as _rec
 from .core import NxError, num, ranges, xyz
 from .filters import select
@@ -41,19 +42,36 @@ def results_query(a, r):
         if lvl < 1:
             raise NxError("no nonlinear results for %s" % label, "edit {analyze:'nonlinear', analysis_case:'<case>'} first")
     kind = (a.str("kind", "summary") or "summary").lower()
-    if kind not in RESULT_KINDS:
-        raise NxError("kind '%s' unknown" % kind, "summary | displacements | reactions | forces | surface | design (envelope: combo:'envelope:uls')")
+    rk = resultkinds.resolve(kind)
+    if kind not in RESULT_KINDS and not rk:
+        raise NxError("kind '%s' unknown" % kind, resultkinds.hint() + " (envelope: combo:'envelope:uls')")
     filt = a.str("filter", "") or ""
-    N, L, D = select(snap, filt) if filt else (list(range(1, len(snap.nodes))), list(range(1, len(snap.lines))), list(range(1, len(snap.domains))))
+    N, L, D = select(snap, filt, m) if filt else (list(range(1, len(snap.nodes))), list(range(1, len(snap.lines))), list(range(1, len(snap.domains))))
     if filt and not N and not L and not D:
         raise NxError("filter '%s' selects nothing" % filt)
     if filt and N == [] and (L or D):
         N = sorted({snap.lines[i]["n1"] for i in L} | {snap.lines[i]["n2"] for i in L} | {n for i in D for n in snap.domains[i]["poly"]})
+    Ns, Ls = set(N), set(L)
     R = m.Results
     if at == A.atLinearStatic:
         from . import follow
         follow.show_case(s_, cid, combo=by == "LoadCombinationId")
     r.line("%s results, %s (m, kN, kNm; displacements mm)" % ("linear" if at == A.atLinearStatic else "nonlinear (load level %d of %d, the full load)" % (lvl, lvl), label))
+    if rk:
+        try:
+            ext = resultkinds.KINDS[rk][0](R, by, cid, lvl, at, resultkinds.sel_for(snap, filt, N, L, D), snap)
+        except Exception as e:
+            raise NxError("%s unavailable: %s" % (rk, conn.explain_com_error(e)))
+        if not ext:
+            r.line("no %s results for %s: the model has none of them%s, or it is not analysed (edit {analyze:'linear'})" % (
+                rk, label, " in the filter" if filt else ""))
+        else:
+            resultkinds.report(r, rk, ext, limit=a.int("limit", 40), per_element=bool(filt))
+            if rk == "line_supports":
+                tot = _line_support_sum(R.Forces, by, cid, at, lvl)
+                if tot:
+                    r.line("  total of all line supports (integrated along them): Rx %s Ry %s Rz %s kN" % tuple(num(x, 2) for x in tot))
+        return
     ok = False
     if kind in ("summary", "displacements", "disp"):
         try:
@@ -88,7 +106,7 @@ def results_query(a, r):
                         f = [v.Rx, v.Ry, v.Rz, v.Rxx, v.Ryy, v.Rzz]
                         nodal = [t + x for t, x in zip(nodal, f)]
                         n = sup_node.get(sid, 0)
-                        if not filt or n in N:
+                        if not filt or n in Ns:
                             rows.append((sid, n, f))
             except Exception as e:
                 r.line("  nodal reactions unavailable: %s" % conn.explain_com_error(e))
@@ -122,10 +140,10 @@ def results_query(a, r):
                 for lid, c in enumerate(counts, 1):
                     seg = forces[k:k + c]
                     k += c
-                    if lid in L and seg:
+                    if lid in Ls and seg:
                         ext[lid] = {f: max((getattr(x, "lfv" + f) for x in seg), key=abs) for f in ("Nx", "Vy", "Vz", "Tx", "My", "Mz")}
                 if ext:
-                    for comp in ("Nx", "Vz", "My", "Mz"):
+                    for comp in ("Nx", "Vy", "Vz", "Tx", "My", "Mz"):
                         lid = max(ext, key=lambda i: abs(ext[i][comp]))
                         r.line("  max |%s| = %s at l%d (%s)" % (comp, num(ext[lid][comp], 2), lid, snap.lines[lid]["type"]))
                     if kind != "summary":
@@ -192,7 +210,7 @@ def design_query(a, r, m, A, snap, case, combo):
             over = [("LoadCaseId", i, snap.cases[i]) for i in range(1, len(snap.cases)) if snap.cases[i]]
             label = "every load case (no %s combinations)" % which.upper()
     filt = a.str("filter", "") or ""
-    keep = set(select(snap, filt)[1]) if filt else None
+    keep = set(select(snap, filt, m)[1]) if filt else None
     any_members = False
     shown = None                                            # AxisVM shows the most utilised kind's governing combination
     for kind, members, results in DESIGN:
@@ -257,11 +275,51 @@ def design_query(a, r, m, A, snap, case, combo):
 ENV_TYPES = {"uls": lambda t: t >= 4, "sls": lambda t: 1 <= t <= 3, "all": lambda t: True}
 
 
+def _envelope_kind(a, r, m, A, snap, which, combos, rk, filt, N, L, D):
+    """envelope of a table kind (resultkinds): min / max over the combinations with the governing one"""
+    fn = resultkinds.KINDS[rk][0]
+    sel = resultkinds.sel_for(snap, filt, N, L, D)
+    env, t0, done = {}, time.time(), 0
+    for c in combos:
+        if time.time() - t0 > ENV_BUDGET_S:
+            break
+        done += 1
+        try:
+            ext = fn(m.Results, "LoadCombinationId", c, 0, A.atLinearStatic, sel, snap)
+        except Exception:
+            continue
+        for key, (lo, hi) in ext.items():
+            e = env.get(key)
+            if e is None:
+                env[key] = [lo, c, hi, c]
+            else:
+                if lo < e[0]:
+                    e[0], e[1] = lo, c
+                if hi > e[2]:
+                    e[2], e[3] = hi, c
+    if not env:
+        raise NxError("no %s results over the %s combinations" % (rk, which),
+                      "the model has none of them%s, or it is not analysed: edit {analyze:'linear'}" % (" in the filter" if filt else ""))
+    r.line("envelope over %d %s combination(s) (linear): min [governing] … max [governing]" % (done, which.upper()))
+    if done < len(combos):
+        r.line("PARTIAL: only %d of %d combinations read in %ds. Narrow the filter." % (done, len(combos), ENV_BUDGET_S))
+    resultkinds.report(r, rk, env, label_of=lambda c: snap.combos[c], limit=a.int("limit", 40),
+                       per_element=bool(filt), envelope=True)
+
+
+ENV_BIG = 20000          # lines + nodes: above this an unfiltered envelope is refused
+ENV_BUDGET_S = 90        # the envelope stops reading after this (the bridge answers "still running" at 120 s)
+
+
 def envelope_query(a, r, m, A, snap, which):
     """Max / min over the combinations of one kind, with the governing combination for each extreme (as the native
     agent's C_max / C_min / governing). Built from the per-combination linear results, so the same on X8 and 27."""
     if which not in ENV_TYPES:
         raise NxError("envelope kind '%s' unknown" % which, "combo:'envelope' | 'envelope:uls' | 'envelope:sls'")
+    kind = (a.str("kind", "summary") or "summary").lower()
+    rk = resultkinds.resolve(kind)
+    if kind not in RESULT_KINDS and not rk:
+        raise NxError("kind '%s' unknown" % kind, resultkinds.hint())
     combos = []
     for i in range(1, len(snap.combos)):
         try:
@@ -273,7 +331,20 @@ def envelope_query(a, r, m, A, snap, which):
     if not combos:
         raise NxError("no %s combinations" % which, "combo ULS = …, or combo auto (with load groups)")
     filt = a.str("filter", "") or ""
-    N, L, D = select(snap, filt) if filt else (list(range(1, len(snap.nodes))), list(range(1, len(snap.lines))), [])
+    if not filt and len(snap.lines) + len(snap.nodes) > ENV_BIG:
+        raise NxError("this model has %d lines and %d nodes: an envelope of all of it reads the whole model once per "
+                      "combination (%d here; minutes, and it has stopped AxisVM before)" % (len(snap.lines) - 1, len(snap.nodes) - 1, len(combos)),
+                      "add a filter: 'sel' (selected in AxisVM), 'type:column', 'section:HEB*', 'l3 l7', 'bbox:…'; "
+                      "and a kind: forces | reactions | displacements")
+    N, L, D = select(snap, filt, m) if filt else (list(range(1, len(snap.nodes))), list(range(1, len(snap.lines))), [])
+    if filt and not N and not L and not D:
+        raise NxError("filter '%s' selects nothing" % filt)
+    if rk:
+        return _envelope_kind(a, r, m, A, snap, which, combos, rk, filt, N, L, D)
+    # only the kind asked for: on a large model each kind is one whole-model COM read per combination (minutes in all)
+    want = {"reactions": "R", "supports": "R", "forces": "F", "lines": "F", "members": "F", "surface": "S", "domains": "S",
+            "displacements": "D", "disp": "D"}.get(kind, "RFSD")
+    Ns, Ls = set(N), set(L)      # membership per record: a list here made a large model take minutes per combination
     at = A.atLinearStatic
     R = m.Results
     name = lambda c: snap.combos[c]
@@ -290,34 +361,43 @@ def envelope_query(a, r, m, A, snap, which):
                 e[2], e[3] = v, c
     got = 0
     sup_node = {sid: n for n, sids in snap.nsup.items() for sid in sids}
+    t_start, done = time.time(), 0
     for c in combos:
+        if time.time() - t_start > ENV_BUDGET_S:            # answer before the bridge's 120 s, with what is read so far
+            break
+        done += 1
         try:
+            if "R" not in want:
+                raise LookupError
             res = R.Forces.GetAllNodalSupportForcesByLoadCombinationId(c, 0, at)
             if _code(res) > 0 and res[0]:
                 got += 1
                 for sid, v in enumerate(res[0], 1):
                     n = sup_node.get(sid, 0)
-                    if not filt or n in N:
+                    if not filt or n in Ns:
                         for f in ("Rx", "Ry", "Rz"):
                             put(("ns%d n%d" % (sid, n), f), getattr(v, f), c)
         except Exception:
             pass
         try:
+            if "F" not in want or not L:
+                raise LookupError
             res = R.Forces.GetAllLineForcesByLoadCombinationId(c, 0, at)
             counts, forces = res[0], res[1]
             if _code(res) > 0 and counts:
+                got += 1
                 k = 0
                 for lid, cnt in enumerate(counts, 1):
                     seg = forces[k:k + cnt]
                     k += cnt
-                    if lid in L and seg:
-                        for f in ("Nx", "Vz", "My", "Mz"):
+                    if lid in Ls and seg:
+                        for f in ("Nx", "Vy", "Vz", "Tx", "My", "Mz"):
                             vals = [getattr(x, "lfv" + f) for x in seg]
                             put(("l%d" % lid, f), min(vals), c)
                             put(("l%d" % lid, f), max(vals), c)
         except Exception:
             pass
-        if len(snap.domains) > 1 and not filt:       # surfaces: element-centre forces, implausible records left out
+        if "S" in want and len(snap.domains) > 1 and not filt:       # surfaces: element-centre forces, implausible records left out
             try:
                 res = R.Forces.GetAllSurfaceForcesByLoadCombinationId(c, 0, at)
                 if _code(res) > 0 and res[0]:
@@ -331,6 +411,8 @@ def envelope_query(a, r, m, A, snap, which):
             except Exception:
                 pass
         try:
+            if "D" not in want or not N:
+                raise LookupError
             res = R.Displacements.GetAllNodalDisplacementsByLoadCombinationId(c, 0, at, A.lbFalse)
             if _code(res) > 0 and res[0]:
                 for i in N:
@@ -341,15 +423,23 @@ def envelope_query(a, r, m, A, snap, which):
     if not got and not env:
         raise NxError("no results for the %s combinations" % which, "edit {analyze:'linear'} first")
     r.line("envelope over %d %s combination(s) (linear; kN, kNm, mm): min [governing] … max [governing]" % (
-        len(combos), which.upper() if which != "all" else "", ))
+        done, which.upper() if which != "all" else "", ))
+    if done < len(combos):
+        r.line("PARTIAL: only %d of %d combinations read in %ds. Narrow it (filter 'sel' / 'type:column' / handles, "
+               "one kind) or ask for one combination; the extremes below may not be the governing ones." % (done, len(combos), ENV_BUDGET_S))
     line = lambda key: "%s %s: %s [%s] … %s [%s]" % (key[0], key[1], num(env[key][0], 2), name(env[key][1]),
                                                        num(env[key][2], 2), name(env[key][3]))
     # the governing extremes first, then the per-element table
-    for comp in ("Rz", "My", "Nx", "Vz", "ez"):
+    for comp in ("Rz", "My", "Mz", "Nx", "Vy", "Vz", "Tx", "ez"):
         keys = [k for k in env if k[1] == comp and k[0] != "surfaces" and max(abs(env[k][0]), abs(env[k][2])) > 1e-9]
         if keys:
             kmax = max(keys, key=lambda k: max(abs(env[k][0]), abs(env[k][2])))
             r.line("  max |%s|: %s" % (comp, line(kmax)))
+            # both ends over all elements: largest + (Nx: tension) and most - (Nx: compression), with the governing combination
+            hi, lo = max(keys, key=lambda k: env[k][2]), min(keys, key=lambda k: env[k][0])
+            plus, minus = ("tension", "compression") if comp == "Nx" else ("+", "-")
+            r.line("    largest %s %s: %s %s [%s] · largest %s: %s %s [%s]" % (
+                plus, comp, hi[0], num(env[hi][2], 2), name(env[hi][3]), minus, lo[0], num(env[lo][0], 2), name(env[lo][1])))
     surf = [k for k in env if k[0] == "surfaces" and max(abs(env[k][0]), abs(env[k][2])) > 1e-9]
     if surf:
         r.line("  surfaces (element centres; kNm/m, kN/m): " + " · ".join(

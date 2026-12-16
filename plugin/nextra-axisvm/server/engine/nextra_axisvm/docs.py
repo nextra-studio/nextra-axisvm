@@ -66,7 +66,17 @@ def docs(topic, r):
             if n >= 3:
                 return
     if n == 0:
-        r.line("no doc section matches '%s'. Files: %s" % (kw, ", ".join(rel[f] for f in files)))
+        # no heading matches: the lines that contain the word, with the heading they sit under
+        for f in ([hit] if hit else files):
+            head = ""
+            for l in _read(f).splitlines():
+                if l.startswith("#"):
+                    head = l.lstrip("# ")
+                elif kw in l.lower() and n < 12:
+                    r.line("[%s#%s] %s" % (rel[f], head, trunc(l.strip(), 300)))
+                    n += 1
+    if n == 0:
+        r.line("no doc section or line matches '%s'. Files: %s" % (kw, ", ".join(rel[f] for f in files)))
 
 
 # ------------------------------------------------------------------ task context (phase G1)
@@ -76,7 +86,9 @@ _SYN = {"udl": "load", "distributed": "load", "girder": "beam", "joist": "beam",
         "floor": "slab", "deck": "slab", "plate": "slab", "brace": "truss", "diagonal": "truss", "hinge": "release",
         "pin": "pinned", "fix": "fixed", "clamp": "fixed", "dead": "self", "permanent": "self", "imposed": "case",
         "live": "case", "combination": "combo", "deflection": "displacement", "reaction": "support", "steel": "s",
-        "concrete": "c30", "wood": "timber", "glulam": "timber"}
+        "concrete": "c30", "wood": "timber", "glulam": "timber", "col": "column", "selected": "sel", "selection": "sel",
+        "utilisation": "design", "utilization": "design", "unity": "design", "soil": "foundation", "mises": "stresses",
+        "edge": "edges", "wall": "line_supports"}
 
 
 def _task_words(t):
@@ -104,9 +116,32 @@ def context(task, max_bytes=4000):
         return [w for w in ws if re.search(r"(?<![a-z0-9])" + re.escape(w), t)]
 
     parts, sd = [], skill_dir()
+    # query recipes (results.md, design.md): "question | call" rows; a results or design question gets them first
+    recipes = []
+    for name in ("results.md", "design.md"):
+        p = os.path.join(sd or "", name)
+        if not sd or not os.path.exists(p):
+            continue
+        for l in _read(p).splitlines():
+            cells = [c.strip() for c in l.strip().strip("|").split("|")]
+            if l.startswith("|") and len(cells) >= 2 and "`" in cells[1] and not set(cells[0]) <= set("-: "):
+                h = hits(cells[0] + " " + cells[1])
+                mc = re.search(r"`\{([^`]*)\}`(.*)", cells[1])
+                if h and mc:
+                    note = mc.group(2).strip()
+                    recipes.append((len(set(h)), "%s → query {scope:'results', %s}%s" % (cells[0], mc.group(1), "  " + note if note else "")))
+    recipes.sort(key=lambda x: -x[0])
+    # a results / design question (not a build request): recipes first and less edit grammar
+    build = re.search(r"\b(add|make|put|create|build|draw|model|place|assign|set|define|apply|insert|copy|move|delete)\b", (task or "").lower())
+    result_words = re.search(r"\b(max\w*|min\w*|largest|biggest|highest|governing|utili[sz]\w*|stress\w*|reaction\w*|"
+                             r"deflection\w*|displacement\w*|pressure|forces?|moments?|shear|tension|compression|results?|"
+                             r"envelope|mises|which|how much|what is)\b", (task or "").lower())
+    asks = bool(recipes) and recipes[0][0] >= 2 and bool(result_words) and not build
+    if recipes and result_words:
+        parts.append("results / design recipes (docs: results.md, design.md):\n" + "\n".join(x for _, x in recipes[:6]))
     # shorthand: the example lines of the grammar (code blocks), best first
     lines = []
-    for name in ("shorthand.md", "shorthand-more.md"):
+    for name in ("shorthand.md", "shorthand-more.md", "design.md"):
         p = os.path.join(sd or "", name)
         if not sd or not os.path.exists(p):
             continue
@@ -129,7 +164,7 @@ def context(task, max_bytes=4000):
     lines.sort(key=lambda x: (-x[0], x[1]))
     if lines:
         parts.append("shorthand (edit {ops:'…'}, one action per line, one undo step)%s:\n" % ("" if n_specific else ", nothing specific to this task")
-                     + "\n".join(l for _, _, l in lines[:14 if n_specific >= 4 else max(1, n_specific)]))
+                     + "\n".join(l for _, _, l in lines[:(4 if asks else 14) if n_specific >= 4 else max(1, n_specific)]))
     # library scripts (yours and the bundled ones)
     libs = []
     for f in lib_files():
@@ -141,7 +176,7 @@ def context(task, max_bytes=4000):
     if libs:
         parts.append("library scripts (run {lib:'name', args:{…}}):\n" + "\n".join(x for _, x in libs[:5]))
     # API members, only when the shorthand does not cover the task well
-    if n_specific < 4:
+    if n_specific < 4 and not asks:
         try:
             from . import apidocs
             parts.append("API (run code; details: query {scope:'api', filter:'Interface.Member'}):\n" + trunc(apidocs.search(" ".join(ws[:6]), 6), 1500))

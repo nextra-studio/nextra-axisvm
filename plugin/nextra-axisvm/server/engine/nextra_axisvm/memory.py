@@ -26,20 +26,38 @@ def autolog(kind, sig, fix=None):
         return
     try:
         sig = trunc(re.sub(r"\s+", " ", sig), 160)
-        with open(_p("mistakes.log"), "a", encoding="utf-8") as f:
+        if _environment(sig):                        # AxisVM closed, add-on not loaded, COM crash: not a lesson to learn
+            return
+        path = _p("mistakes.log")
+        with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps({"t": time.strftime("%Y-%m-%dT%H:%M:%S"), "kind": kind, "sig": sig, "fix": fix}) + "\n")
+        if os.path.getsize(path) > LOG_CAP:          # keep the newest half
+            lines = _read(path).splitlines()
+            _write(path, "\n".join(lines[len(lines) // 2:]) + "\n")
         STATE["mem.lastsig"] = sig
     except Exception:
         pass
+
+
+LOG_CAP = 200000
+_ENV = re.compile(r"not reachable|no longer reachable|not running|add-on is not loaded|not loaded in it|Catastrophic failure|"
+                  r"rejected the call|asked to retry|RPC server|not connected|dialog open", re.I)
+
+
+def _environment(sig):
+    """An error of the surroundings (AxisVM closed or busy, add-on missing), not of how a tool was used."""
+    return bool(_ENV.search(sig or ""))
 
 
 def _mistakes():
     out = []
     for line in _read(_p("mistakes.log")).splitlines():
         try:
-            out.append(json.loads(line))
+            m = json.loads(line)
         except Exception:
-            pass
+            continue
+        if m.get("kind") == "manual" or not _environment(m.get("sig")):
+            out.append(m)
     return out
 
 
@@ -145,10 +163,13 @@ PROJECT_SECTIONS = ("Assumptions", "Loads", "Decisions", "Open questions")
 
 
 def project_path(model_file):
+    """The note's file. Test suites (NEXTRA_NO_AUTOLOG) write theirs under memory/test-projects, never among the
+    user's own projects."""
     import hashlib
     full = os.path.normcase(os.path.abspath(model_file))
     slug = re.sub(r"[^\w\-]+", "_", os.path.splitext(os.path.basename(model_file))[0])[:40] or "model"
-    return os.path.join(user_dir(), "projects", "%s-%s.md" % (slug, hashlib.sha1(full.encode("utf-8")).hexdigest()[:8]))
+    base = os.path.join(mem_dir(), "test-projects") if os.environ.get("NEXTRA_NO_AUTOLOG") else os.path.join(user_dir(), "projects")
+    return os.path.join(base, "%s-%s.md" % (slug, hashlib.sha1(full.encode("utf-8")).hexdigest()[:8]))
 
 
 def _bound_file():

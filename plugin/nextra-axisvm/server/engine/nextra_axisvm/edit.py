@@ -39,8 +39,21 @@ def run(a, r):
         undo.reset()
         did = True
     if a.bool("new"):
+        # X8 answers New() with -105 (errInternalException) now and then, sometimes after making the new model
+        # (2026-12-16): judge by the model itself. Never call New() twice: a second call left X8 hanging in a later design.
         rc = s.app.Models.New()
         c = k.code(rc)
+        if not (isinstance(c, int) and c > 0):
+            import time as _t
+            for _ in range(10):                          # the new model can take a few seconds to appear (X8, -105)
+                _t.sleep(0.5)
+                try:
+                    empty = (s.model.Nodes.Count, s.model.Lines.Count, s.model.Domains.Count) == (0, 0, 0)
+                except Exception:
+                    empty = False
+                if empty:
+                    c = 1                                # the error code lied: an empty model is open (the goal of new)
+                    break
         if not isinstance(c, int) or c <= 0:
             raise NxError("AxisVM could not create a new model (%s); the current model is still open and unchanged"
                           % (conn.error_name(c) if isinstance(c, int) else c), "query {scope:'status'} (a dialog may be open)")
@@ -551,13 +564,23 @@ def op(ctx, line, dry):
 
     if word == "panel":
         # panel l1-l4: a two-way load panel on a closed loop of lines; loads go on it with 'load Q p1 pz=-5'
+        # panel l1-l4 oneway: one-way, spanning the short way (the long edges carry it) · span=x|y: spans along x or y
+        # (the edges across that direction carry it) · onto=l1,l3: these contour lines carry it
+        oneway = "oneway" in toks or "one-way" in toks
+        toks = [t for t in toks if t not in ("oneway", "one-way", "twoway", "two-way")]
         lids = handles(toks, "l")
-        if not lids or kv:
+        _only(kv, word, ("span", "onto"))
+        if not lids:
             raise NxError("panel l1-l4  (a closed loop of lines; then: load Q p1 pz=-5)",
-                          "a load panel has no stiffness: it hands area loads to the members along its edges")
+                          "one-way: panel l1-l4 oneway · panel l1-l4 span=x · panel l1-l4 onto=l1,l3. A load panel has no "
+                          "stiffness: it hands area loads to the members along its edges")
         check_ids(m, "l", lids)
-        pid = k.load_panel(m, lids)
-        return "load panel p%d on %s (load Q p%d pz=…)" % (pid, ranges(lids, "l"), pid)
+        if not (oneway or kv.get("span") or kv.get("onto")):
+            pid = k.load_panel(m, lids)
+            return "load panel p%d (two-way) on %s (load Q p%d pz=…)" % (pid, ranges(lids, "l"), pid)
+        rec = _oneway_receiving(ctx, lids, kv)
+        pid = k.load_panel_oneway(m, lids, rec)
+        return "load panel p%d (one-way onto %s) on %s (load Q p%d pz=…)" % (pid, ranges(rec, "l"), ranges(lids, "l"), pid)
 
     if word == "rigid":
         lids = handles(toks, "l")
@@ -759,14 +782,25 @@ def op(ctx, line, dry):
         return "set %s" % ranges(lids, "l")
 
     if word == "select":
-        _handles_only(toks, word)
+        # handles, or the filters query and ops take ('type:column', 'section:HEB*', 'vertical', 'bbox:…'), as ops select
+        hand = [t for t in toks if _is(t, "l") or _is(t, "d") or _is(t, "n")]
+        filt = [t for t in toks if t not in hand]
+        ids = {pre: list(handles([t for t in hand if t.startswith(pre)], pre) or []) for pre in "ldn"}
+        if filt:
+            from .filters import select as fselect
+            N, L, D = fselect(Snapshot(m, loads=False), " ".join(filt), m)
+            ids["n"] += N
+            ids["l"] += L
+            ids["d"] += D
+            if not (N or L or D):
+                raise NxError("select: '%s' matches nothing" % " ".join(filt), "handles l3 d1 n5, or a filter: type:beam, section:IPE*, vertical")
         a = conn.ax()
         m.SelectAll(a.lbFalse)
         for pre, coll in (("l", m.Lines), ("d", m.Domains), ("n", m.Nodes)):
-            for i in handles([t for t in toks if t.startswith(pre)], pre) or []:
+            for i in ids[pre]:
                 coll.Selected[i] = a.lbTrue
         m.Refresh()
-        return "selected in AxisVM"
+        return "selected in AxisVM: %s" % " ".join(x for x in (ranges(sorted(set(ids[p_])), p_) for p_ in "ldn") if x)
 
     if word == "intersect":
         if toks and not all(_is(t, "l") for t in toks):
@@ -810,11 +844,16 @@ def op(ctx, line, dry):
                           "design steel l1-l4 · design timber l5 braced (cross-section checks only) · ky/kz: buckling length factors")
         _only(kv, word, ("ky", "kz"))
         rest_t = [t for t in toks[1:] if t.lower() != "braced"]
-        _handles_only(rest_t, word)
-        lids = check_ids(m, "l", handles(rest_t, "l") or [])
-        if not lids:
-            raise NxError("design: give the member lines (l1 l2 l4-l9)")
+        hand = [t for t in rest_t if _is(t, "l")]
+        filt = [t for t in rest_t if t not in hand]          # or a filter: type:column, section:HEB*, sel, vertical …
         snap = Snapshot(m, loads=False)
+        lids = list(handles(hand, "l") or [])
+        if filt:
+            from .filters import select as fselect
+            lids += fselect(snap, " ".join(filt), m)[1]
+        lids = check_ids(m, "l", sorted(set(lids))) if lids else []
+        if not lids:
+            raise NxError("design: give the member lines (l1 l2 l4-l9) or a filter (type:beam, section:IPE*, sel)")
         bad = [lid for lid in lids if snap.lines[lid]["type"] not in ("beam", "rib")]
         if bad:
             raise NxError("design: %s are not beams (%s)" % (ranges(bad, "l"), snap.lines[bad[0]]["type"]),
@@ -1002,6 +1041,38 @@ def _post_line_opts(ctx, lids, kv):
     if kv.get("start") or kv.get("end"):
         for lid in lids:
             k.releases(ctx.m, lid, start=kv.get("start"), end=kv.get("end"))
+
+
+def _oneway_receiving(ctx, lids, kv):
+    """the contour lines that carry a one-way panel's load: named (onto=), across a span direction (span=x|y), or by
+    default the ones parallel to the longest edge (the panel spans the short way)"""
+    if kv.get("onto"):
+        rec = handles(re.split(r"[ ,+]+", kv["onto"].strip()), "l") or []
+        bad = [i for i in rec if i not in lids]
+        if not rec or bad:
+            raise NxError("onto=%s: name lines of the panel's own contour (%s)" % (kv["onto"], ranges(lids, "l")))
+        return rec
+    snap = Snapshot(ctx.m, loads=False)
+    dirs = {}
+    for i in lids:
+        p, q = snap.line_pts(i)[0], snap.line_pts(i)[-1]
+        v = [q[0] - p[0], q[1] - p[1], q[2] - p[2]]
+        n = math.sqrt(sum(c * c for c in v)) or 1.0
+        dirs[i] = ([c / n for c in v], n)
+    span = (kv.get("span") or "").lower()
+    if span in ("x", "y"):
+        ax_ = [1.0, 0.0, 0.0] if span == "x" else [0.0, 1.0, 0.0]
+        rec = [i for i in lids if abs(sum(a * b for a, b in zip(dirs[i][0], ax_))) < 0.5]     # across the span
+        what = "across span=%s" % span
+    elif span:
+        raise NxError("span=%s: x or y (or onto=l1,l3 for other directions)" % span)
+    else:
+        longest = max(lids, key=lambda i: dirs[i][1])
+        rec = [i for i in lids if abs(sum(a * b for a, b in zip(dirs[i][0], dirs[longest][0]))) > 0.866]   # parallel to it
+        what = "parallel to the longest edge"
+    if not rec or len(rec) == len(lids):
+        raise NxError("one-way panel: no clear receiving edges (%s)" % what, "name them: panel %s onto=l1,l3" % ranges(lids, "l"))
+    return rec
 
 
 def _handles_only(toks, word):
