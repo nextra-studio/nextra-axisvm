@@ -51,6 +51,8 @@ def results_query(a, r):
         raise NxError("filter '%s' selects nothing" % filt)
     if filt and N == [] and (L or D):
         N = sorted({snap.lines[i]["n1"] for i in L} | {snap.lines[i]["n2"] for i in L} | {n for i in D for n in snap.domains[i]["poly"]})
+    if not rk and filt and D and (kind in ("surface", "domains") or kind == "summary" and not L):
+        rk = "surface_forces"           # the filter's domains: their elements only, with the area-weighted average
     Ns, Ls = set(N), set(L)
     R = m.Results
     if at == A.atLinearStatic:
@@ -66,7 +68,7 @@ def results_query(a, r):
             r.line("no %s results for %s: the model has none of them%s, or it is not analysed (edit {analyze:'linear'})" % (
                 rk, label, " in the filter" if filt else ""))
         else:
-            resultkinds.report(r, rk, ext, limit=a.int("limit", 40), per_element=bool(filt))
+            resultkinds.report(r, rk, ext, limit=a.int("limit", 40), per_element=bool(filt), snap=snap)
             if rk == "line_supports":
                 tot = _line_support_sum(R.Forces, by, cid, at, lvl)
                 if tot:
@@ -165,9 +167,10 @@ def results_query(a, r):
                            "1e-43); they are left out. Do not use surface results from this query for design: check "
                            "them in AxisVM (view {target:'axisvm'})" % (bad, len(vals)))
                 if len(good) > bad:
-                    for comp in ("Mx", "My", "Nx", "Ny", "Vxz", "Vyz"):
+                    for comp in ("Mx", "My", "Mxy", "Nx", "Ny", "Nxy", "Vxz", "Vyz"):
                         v = max((getattr(c, "sfv" + comp) for c in good), key=abs)
                         r.line("  surface max |%s| = %s (element centres)" % (comp, num(v, 2)))
+                    r.line("  one domain, with its area-weighted average: kind:'surface', filter:'d3'")
         except Exception as e:
             r.line("  surface forces unavailable: %s" % conn.explain_com_error(e))
     if not ok:
@@ -280,6 +283,7 @@ def _envelope_kind(a, r, m, A, snap, which, combos, rk, filt, N, L, D):
     fn = resultkinds.KINDS[rk][0]
     sel = resultkinds.sel_for(snap, filt, N, L, D)
     env, t0, done = {}, time.time(), 0
+    per_combo = []                      # area-weighted averages per combination (surface_forces with domains)
     for c in combos:
         if time.time() - t0 > ENV_BUDGET_S:
             break
@@ -288,6 +292,9 @@ def _envelope_kind(a, r, m, A, snap, which, combos, rk, filt, N, L, D):
             ext = fn(m.Results, "LoadCombinationId", c, 0, A.atLinearStatic, sel, snap)
         except Exception:
             continue
+        avg = {k: v[0] for k, v in ext.items() if k[0].endswith(" avg")}
+        if avg:
+            per_combo.append((c, avg))
         for key, (lo, hi) in ext.items():
             e = env.get(key)
             if e is None:
@@ -304,7 +311,16 @@ def _envelope_kind(a, r, m, A, snap, which, combos, rk, filt, N, L, D):
     if done < len(combos):
         r.line("PARTIAL: only %d of %d combinations read in %ds. Narrow the filter." % (done, len(combos), ENV_BUDGET_S))
     resultkinds.report(r, rk, env, label_of=lambda c: snap.combos[c], limit=a.int("limit", 40),
-                       per_element=bool(filt), envelope=True)
+                       per_element=bool(filt), envelope=True, snap=snap)
+    if per_combo:
+        lim = a.int("limit", 40)
+        r.line("  area-weighted average per combination:")
+        for c, avg in per_combo[:lim]:
+            for dk in sorted({k[0] for k in avg}):
+                r.line("    %s %s: %s" % (snap.combos[c], dk, " · ".join(
+                    "%s %s" % (comp, resultkinds._n(avg[(dk, comp)])) for comp in resultkinds.SURF if (dk, comp) in avg)))
+        if len(per_combo) > lim:
+            r.line("    … %d more combinations (limit:%d)" % (len(per_combo) - lim, len(per_combo)))
 
 
 ENV_BIG = 20000          # lines + nodes: above this an unfiltered envelope is refused
@@ -339,6 +355,8 @@ def envelope_query(a, r, m, A, snap, which):
     N, L, D = select(snap, filt, m) if filt else (list(range(1, len(snap.nodes))), list(range(1, len(snap.lines))), [])
     if filt and not N and not L and not D:
         raise NxError("filter '%s' selects nothing" % filt)
+    if not rk and filt and D and (kind in ("surface", "domains") or kind == "summary" and not L):
+        rk = "surface_forces"           # the filter's domains: their elements only, with the area-weighted average
     if rk:
         return _envelope_kind(a, r, m, A, snap, which, combos, rk, filt, N, L, D)
     # only the kind asked for: on a large model each kind is one whole-model COM read per combination (minutes in all)
@@ -404,7 +422,7 @@ def envelope_query(a, r, m, A, snap, which):
                     good = [sf.sfvCenterPoint for sf in res[0] if _sane(sf.sfvCenterPoint)]
                     if good:
                         got += 1
-                        for f in ("Mx", "My", "Nx", "Ny", "Vxz", "Vyz"):
+                        for f in ("Mx", "My", "Mxy", "Nx", "Ny", "Nxy", "Vxz", "Vyz"):
                             vals = [getattr(x, "sfv" + f) for x in good]
                             put(("surfaces", f), min(vals), c)
                             put(("surfaces", f), max(vals), c)
@@ -421,7 +439,9 @@ def envelope_query(a, r, m, A, snap, which):
         except Exception:
             pass
     if not got and not env:
-        raise NxError("no results for the %s combinations" % which, "edit {analyze:'linear'} first")
+        raise NxError("no results for the %s combinations%s" % (which, " and filter '%s'" % filt if filt else ""),
+                      "the filter selects no element with results of this kind (domains: kind:'surface')" if filt
+                      else "edit {analyze:'linear'} first")
     r.line("envelope over %d %s combination(s) (linear; kN, kNm, mm): min [governing] … max [governing]" % (
         done, which.upper() if which != "all" else "", ))
     if done < len(combos):
@@ -449,7 +469,7 @@ def envelope_query(a, r, m, A, snap, which):
         def order(k):
             mm = re.match(r"([a-z]+)(\d+)", k[0])
             return (mm.group(1), int(mm.group(2)), k[1]) if mm else (k[0], 0, k[1])
-        for key in sorted(env, key=order)[:lim]:
+        for key in sorted((k for k in env if k[0] != "surfaces"), key=order)[:lim]:
             r.line("  " + line(key))
     else:
         r.line("  per element: kind:'list' (filter:'l3 l4' or 'type:column')")

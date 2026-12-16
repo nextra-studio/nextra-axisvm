@@ -217,7 +217,11 @@ def section(model, spec, unit=0.001):
                 b, h, t = (d + [d[-1]])[:3] if kind == "rhs" else (d[0], d[0], d[1])
                 return check(cs.AddRectangularHollow(spec, b, h, t, t), "section " + spec)
             if kind in ("pipe", "chs") and len(d) == 2:
-                return check(cs.AddPipe(spec, d[0], d[1], a.cspOther), "section " + spec)
+                # a pipe refuses cspOther and cspWelded (cseNotAllowedProcessForShape, X8 2026-12-16): rolled, else cold-formed
+                r = cs.AddPipe(spec, d[0], d[1], a.cspRolled)
+                if not (code(r) and code(r) > 0):
+                    r = cs.AddPipe(spec, d[0], d[1], a.cspColdFormed)
+                return check(r, "section " + spec)
             if kind in ("circle", "round") and len(d) == 1:
                 return check(cs.AddCircle(spec, d[0]), "section " + spec)
         except NxError:

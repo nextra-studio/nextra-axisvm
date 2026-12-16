@@ -21,13 +21,16 @@ Limit to elements with `filter`: `'sel'` (selected in AxisVM), `'l3 l7'`, `'type
 | soil pressure under a slab (elastic foundation) | `{combo:'SLS', kind:'surface_supports'}` (kN/m²) |
 | forces through an edge hinge (edge connection) | `{combo:'ULS', kind:'edges'}` (kN/m, kNm/m; a hinge passes no moment) |
 | slab / wall internal forces (mx, my, nx, vxz…) | `{combo:'ULS', kind:'surface'}` (element centres) |
+| average nxy (or any surface force) over a wall / domain, area-weighted, every ULS combination, max / min | `{combo:'envelope:uls', kind:'surface', filter:'d3'}` → "d3 avg": max [governing] · min [governing], then the average per combination |
+| surface forces of one domain (nx, ny, nxy, mx, my, mxy, vxz, vyz) | `{combo:'ULS', kind:'surface', filter:'d2'}` (its elements only, extremes + area-weighted average) |
 | slab / wall stresses top, middle, bottom, von Mises | `{combo:'ULS', kind:'surface_stresses', filter:'d2'}` (N/mm²) |
 | largest deflection | `{combo:'SLS', kind:'displacements'}` (mm) or `{combo:'envelope:sls'}` |
 | steel / timber utilisation | `{kind:'design'}` (design members first: `design steel l1-l4`; see design.md) |
 | a quick overview | `{combo:'ULS'}` (summary: displacements, reaction sum, member and surface extremes) |
 
 ## Kinds
-`summary` (default) · `displacements` · `reactions` · `forces` · `surface` · `design` · `edges` · `line_supports` ·
+`summary` (default) · `displacements` · `reactions` · `forces` · `surface` (with domains in the filter: `surface_forces`, per domain
+and its area-weighted average) · `design` · `edges` · `line_supports` ·
 `surface_supports` · `stresses` · `surface_stresses`. Each one also works with an envelope.
 Units: m, kN, kNm; displacements mm; stresses N/mm²; per-length results kN/m, kNm/m; pressures kN/m².
 

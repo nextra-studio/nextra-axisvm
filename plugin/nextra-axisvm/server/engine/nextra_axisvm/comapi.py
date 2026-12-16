@@ -156,16 +156,74 @@ def error_text(code, iface=""):
     return "%s (%s)%s" % (name, code, ": " + meaning if meaning else "")
 
 
+def _is_null(e):
+    return isinstance(e, ValueError) and "NULL COM pointer" in str(e)
+
+
+def _com_specs(raw, name):
+    """comtypes' (argtypes, paramflags) of a member, from the generated interface class"""
+    for k in type(raw).__mro__:
+        for m in getattr(k, "_methods_", None) or ():
+            if m[1] == name:
+                return m[2], m[3]
+    return None, None
+
+
+def _safearray(argtype, values):
+    """a list where comtypes wants a SAFEARRAY (in/out arrays of numbers / strings: comtypes neither builds one nor
+    takes a list). Arrays of records stay lists: comtypes takes those, and cannot build their SAFEARRAY itself."""
+    t = argtype
+    for _ in range(4):
+        if t is None:
+            return values
+        if hasattr(t, "create") and "SAFEARRAY" in getattr(t, "__name__", ""):
+            try:
+                return t.create(list(values))
+            except TypeError:               # VT_RECORD without IRecordInfo
+                return values
+        t = getattr(t, "_type_", None)
+    return values
+
+
+def _lowlevel(raw, verb, name):
+    """the raw COM function of a property (verb get / set / put): '_<Iface>__com__set_<name>'"""
+    tail = "__com__%s_%s" % (verb, name)
+    for a in dir(raw):
+        if a.endswith(tail):
+            return getattr(raw, a)
+    return None
+
+
 # ------------------------------------------------------------------ the wrapper
 class _Indexed:
-    def __init__(self, owner, raw_prop, iface_type, name):
-        self._o, self._p, self._t, self._n = owner, raw_prop, iface_type, name
+    def __init__(self, owner, raw_prop, iface_type, name, raw_owner=None):
+        self._o, self._p, self._t, self._n, self._raw = owner, raw_prop, iface_type, name, raw_owner
 
     def __getitem__(self, i):
-        return _wrap(self._p[i], self._t)
+        try:
+            return _wrap(self._p[i], self._t)
+        except ValueError as e:
+            if _is_null(e):
+                raise ApiError("%s.%s[%s]: AxisVM has no object there (NULL)" % (self._o, self._n, i),
+                               "check the index: ids are 1..Count")
+            raise
 
     def __setitem__(self, i, v):
-        self._p[i] = v
+        t = self._t or ""
+        if t.startswith(("E", "R")) or isinstance(v, Api):
+            v = _arg(t, v)                  # enum words, dicts for records, wrapped objects: as the plain setter
+        try:
+            self._p[i] = v
+        except (TypeError, AttributeError):
+            # comtypes makes no item setter when the value is passed in/out (e.g. NodesSupports.SpringParams):
+            # call the COM setter itself (checked on X8 2026-12-16)
+            fn = self._raw is not None and (_lowlevel(self._raw, "set", self._n) or _lowlevel(self._raw, "put", self._n))
+            if not fn:
+                raise
+            idx = list(i) if isinstance(i, tuple) else [i]
+            hr = fn(*(idx + [v]))
+            if isinstance(hr, int) and hr < 0:
+                raise ApiError("%s.%s[%s] = …: HRESULT %s" % (self._o, self._n, i, hex(hr & 0xFFFFFFFF)))
 
     def __call__(self, *a):
         return self[a[0] if len(a) == 1 else a]
@@ -201,15 +259,21 @@ class Api:
             near = [k for k in mem if name.lower() in k.lower()][:12]
             raise AttributeError("%s has no member '%s'%s" % (self.iface, name, ("; similar: " + ", ".join(near)) if near else
                                                                     "; members: api.help(<this object>)"))
-        raw_attr = getattr(self.raw, name)
+        try:
+            raw_attr = getattr(self.raw, name)
+        except ValueError as e:
+            if _is_null(e):
+                return None             # AxisVM returned no object (e.g. Model.SpectrumH with no spectrum defined)
+            raise
         for sig in sigs:
             if sig.startswith("property "):
                 t, indexed = _prop_type(sig)
-                return _Indexed(self.iface, raw_attr, t, name) if indexed else _wrap(raw_attr, t)
+                return _Indexed(self.iface, raw_attr, t, name, self.raw) if indexed else _wrap(raw_attr, t)
         p = _parse_sig(sigs[-1]) if sigs else None
         if not p:
             return raw_attr
-        return _Method(self.iface, name, raw_attr, p[1], p[2])
+        argtypes, flags = _com_specs(self.raw, name)
+        return _Method(self.iface, name, raw_attr, p[1], p[2], argtypes)
 
     def __setattr__(self, name, value):
         mem = _index()["interfaces"].get(self.iface, {})
@@ -222,8 +286,9 @@ class Api:
 
 
 class _Method:
-    def __init__(self, iface, name, fn, params, ret):
+    def __init__(self, iface, name, fn, params, ret, argtypes=None):
         self.iface, self.name, self.fn, self.params, self.ret = iface, name, fn, params, ret
+        self.argtypes = argtypes
 
     def __repr__(self):
         return "<%s.%s(%s) -> %s>" % (self.iface, self.name, ", ".join(
@@ -246,7 +311,36 @@ class _Method:
             raise ApiError("%s.%s has no parameter %s" % (self.iface, self.name, ", ".join(kw)), repr(self))
         given = {n for (m, t, n), _ in zip(ins, vals)}
         vals = [_arg(t, v) for (m, t, n), v in zip(ins, vals)]
-        res = self.fn(*vals)
+        # comtypes counts positional arguments over EVERY parameter, out ones included: a value after an out
+        # parameter goes by its name (GetBeamData(StartExcentricity=…), checked on X8 2026-12-16)
+        pos, kw = [], {}
+        first_out = next((k for k, (m, _, _) in enumerate(self.params) if m != "in"), len(self.params))
+        at = {n: k for k, (_, _, n) in enumerate(self.params)}
+        for (m, t, n), v in zip(ins, vals):
+            k = at[n]
+            if m == "var" and t.endswith("[]") and not t.startswith("R") and isinstance(v, (list, tuple)) and self.argtypes and k < len(self.argtypes):
+                v = _safearray(self.argtypes[k], v)
+            if isinstance(v, str) and self.argtypes and k < len(self.argtypes) and \
+                    getattr(self.argtypes[k], "__name__", "") == "LP_BSTR":
+                import ctypes
+                from comtypes import BSTR
+                v = ctypes.pointer(BSTR(v))     # a string the type library passes as BSTR* (RebarSteelGrades.SetData)
+            if k < first_out and not kw:
+                pos.append(v)
+            else:
+                kw[n] = v
+        for k, (m, t, n) in enumerate(self.params):     # an in/out array left out: comtypes cannot make one itself
+            if m == "var" and t.endswith("[]") and not t.startswith("R") and n not in given and self.argtypes and k < len(self.argtypes):
+                sa = _safearray(self.argtypes[k], [])
+                if sa != []:
+                    kw[n] = sa
+        try:
+            res = self.fn(*pos, **kw)
+        except ValueError as e:
+            if _is_null(e):
+                raise ApiError("%s.%s: AxisVM returned no object (NULL) for these arguments" % (self.iface, self.name),
+                               "nothing exists there: check the id / name; api.help('%s.%s')" % (self.iface, self.name))
+            raise
         outs = [(t, n) for m, t, n in self.params if m in ("out", "var")]
         has_ret = self.ret not in ("HRESULT", "void")
         names = outs + ([(self.ret, "result")] if has_ret else [])

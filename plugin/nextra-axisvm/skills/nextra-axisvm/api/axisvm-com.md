@@ -18,7 +18,12 @@ Exact signatures of the **installed** AxisVM: `query {scope:'api', filter:'Inter
 | `api.model.Lines.Item[3].Length` · `api.model.LoadCases.Name[cid]` | indexed properties as in COM; interfaces come back wrapped, so the whole tree works |
 | `api.help(api.model.LoadPanels)` · `api.help(api.model.LoadPanels.AddFromLineIDs)` · `api.help('von mises')` | the reference: signature, meaning, error codes, record fields with units |
 - Mistyped members name the similar ones; a wrong enum word lists the valid ones; `repr(method)` shows its signature.
-- `catch api.ApiError`. The raw objects stay: `model`, `app`, and `.raw` on any wrapped one; `api.to_py(x)` turns raw records into dicts.
+- Raw COM traps it handles: in/out arrays take a plain list (`api.model.Stages.GetPermLoadCases(1, [1])`); an in/out record after
+  out-parameters is passed by name for you (`Lines.Item[3].GetBeamData({'x': 0.1}, {})`); an object AxisVM does not have
+  comes back `None` (`api.model.SpectrumH`), or raises ApiError '(NULL)' from a method.
+- Raw COM (`model`) cannot do those: a record after an out-parameter only by keyword (`GetBeamData(StartExcentricity=r)`), an
+  in/out array only as a SAFEARRAY.
+- `except api.ApiError as e:` (e.hint says what to do). The raw objects stay: `model`, `app`, and `.raw` on any wrapped one; `api.to_py(x)` turns raw records into dicts.
 - `kit` helpers stay the way for the calls with traps the reference does not mention (load panels, one-way panels, design members, rib loads).
 
 ## Rules that prevent most errors (raw COM: `model`, `ax`)

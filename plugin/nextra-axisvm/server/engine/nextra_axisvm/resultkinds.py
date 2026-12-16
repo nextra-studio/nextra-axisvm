@@ -8,6 +8,8 @@ never list a kind that the code rejects.
 
 Older kinds (displacements, reactions at nodes, member forces, surface forces) stay in results.py.
 """
+import re
+
 from .comkit import code as _code
 
 SANE = 1e9          # AxisVM fills unused records with 1e31-like values
@@ -154,8 +156,94 @@ def surface_stresses(R, by, cid, lvl, at, sel, snap):
     return out
 
 
+SURF = ("Nx", "Ny", "Nxy", "Mx", "My", "Mxy", "Vxz", "Vyz")
+
+
+def _sane_surf(c):
+    for f in SURF:
+        v = getattr(c, "sfv" + f)
+        if not (v == v) or abs(v) >= SANE or 0 < abs(v) < 1e-30:
+            return False
+    return True
+
+
+class _Sparse(dict):
+    """surface force records read one by one: element id -> record"""
+
+
+def domain_elements(snap, d):
+    """[(surface element id, area m2)] of domain d, from Domain.MeshSurfaceIds and Surface.Area; read once per query
+    (the envelope calls the extractor once per combination). GetAll*SurfaceForces record i is element i + 1 (checked
+    on X8 2026-12-16 against GetSurfaceForcesBy… per id)."""
+    cache = snap.__dict__.setdefault("_dom_elems", {})
+    if d not in cache:
+        m = snap.model
+        ids = list(m.Domains.Item[d].MeshSurfaceIds or ())
+        S = m.Surfaces
+        cache[d] = [(s, float(S.Item[s].Area)) for s in ids]
+    return cache[d]
+
+
+def surface_forces(R, by, cid, lvl, at, sel, snap):
+    """surface (shell) forces at element centres: Nx Ny Nxy (kN/m), Mx My Mxy (kNm/m), Vxz Vyz (kN/m). With domains in
+    the filter: per domain the extremes over its elements and the area-weighted average (sum A·v / sum A, key 'dN avg');
+    without: the extremes over every element."""
+    out = {}
+    doms = sorted(sel["d"]) if sel and sel.get("d") else []
+    vals = None
+    if doms:
+        # a few domains: element by element (X8, 28 489 elements: one domain's 1 252 in 0.31 s, the whole model 0.91 s)
+        want = [sid for d in doms for sid, _ in domain_elements(snap, d)]
+        total = snap.__dict__.get("_surf_count") or snap.__dict__.setdefault("_surf_count", int(snap.model.Surfaces.Count))
+        if want and len(want) * 3 < total:
+            one = getattr(R.Forces, "GetSurfaceForcesBy" + by)
+            got = {}
+            for sid in want:
+                res = one(sid, cid, lvl, at)
+                if _code(res) > 0:
+                    got[sid] = res[0]
+            if not got:
+                return out
+            vals = _Sparse(got)
+    if vals is None:
+        res = getattr(R.Forces, "GetAllSurfaceForcesBy" + by)(cid, lvl, at)
+        if _code(res) <= 0 or not res[0]:
+            return out
+        vals = res[0]
+    if not doms:
+        for rec in vals:
+            c = rec.sfvCenterPoint
+            if _sane_surf(c):
+                for comp in SURF:
+                    _put(out, "surfaces", comp, getattr(c, "sfv" + comp))
+        return out
+    for d in doms:
+        sums, area, n = dict.fromkeys(SURF, 0.0), 0.0, 0
+        for sid, a in domain_elements(snap, d):
+            rec = vals.get(sid) if isinstance(vals, _Sparse) else (vals[sid - 1] if 0 < sid <= len(vals) else None)
+            if rec is None:
+                continue
+            c = rec.sfvCenterPoint
+            if not _sane_surf(c):
+                continue
+            n += 1
+            area += a
+            for comp in SURF:
+                v = getattr(c, "sfv" + comp)
+                _put(out, "d%d" % d, comp, v)
+                sums[comp] += a * v
+        if area > 0:
+            for comp in SURF:
+                v = _clean(sums[comp] / area)
+                out[("d%d avg" % d, comp)] = [v, v]
+            snap.__dict__.setdefault("_dom_area", {})[d] = (area, n)
+    return out
+
+
 # name -> (extractor, unit, what, aliases)
 KINDS = {
+    "surface_forces": (surface_forces, "kN/m, kNm/m", "surface forces Nx Ny Nxy Mx My Mxy Vxz Vyz (element centres, domain local axes); "
+                       "'dN avg' = area-weighted average over the domain", ("surface_average", "domain_average", "average", "nxy", "shell_forces")),
     "edges": (edges, "kN/m, kNm/m", "edge connection (edge hinge) forces Nx Vy Vz Tx My Mz", ("edge", "edge_hinges", "hinges", "edge_connections")),
     "line_supports": (line_supports, "kN/m, kNm/m", "line support reactions Rx Ry Rz Rxx Ryy Rzz per support line", ("line_reactions", "lsup")),
     "surface_supports": (surface_supports, "kN/m2", "surface support (elastic foundation) pressure Rx Ry Rz", ("foundation", "soil")),
@@ -174,13 +262,35 @@ def sel_for(snap, filt, N, L, D):
     """what an extractor keeps: None = everything; else the chosen lines and a box around the chosen domains"""
     if not filt:
         return None
-    return {"l": set(L), "box": _dom_box(snap, D) if D else None}
+    return {"l": set(L), "d": set(D), "box": _dom_box(snap, D) if D else None}
 
 
-def report(r, kind, ext, label_of=None, limit=40, per_element=False, envelope=False):
+def report(r, kind, ext, label_of=None, limit=40, per_element=False, envelope=False, snap=None):
     """the extremes per component (largest + and largest -, with the element), then optionally per element.
     ext: {(key, comp): [min, max]} or, for envelopes, [min, cmin, max, cmax] with the governing combination names."""
     _, unit, what, _ = KINDS[kind]
+    avg = {k: v for k, v in ext.items() if k[0].endswith(" avg")}
+    if avg:
+        ext = {k: v for k, v in ext.items() if k not in avg}
+        areas = {"d%d avg" % d: v for d, v in (getattr(snap, "_dom_area", None) or {}).items()}
+        r.line("  area-weighted average over each domain, sum(A·v) / sum(A) (%s)%s:" % (
+            unit, " · max [governing] · min [governing]" if envelope else ""))
+        for dk in sorted({k[0] for k in avg}, key=lambda s: int(re.sub(r"\D", "", s) or 0)):
+            an = areas.get(dk)
+            head = "  %s%s:" % (dk, " (A %s m2, %d elements)" % (_n(an[0]), an[1]) if an else "")
+            if envelope:
+                r.line(head)
+                for comp in SURF:
+                    v = avg.get((dk, comp))
+                    if v:
+                        g = (v[0], v[1]) if abs(v[0]) > abs(v[2]) else (v[2], v[3])
+                        r.line("    %s: max %s [%s] · min %s [%s] · governing |avg| %s [%s]" % (
+                            comp, _n(v[2]), label_of(v[3]), _n(v[0]), label_of(v[1]), _n(abs(g[0])), label_of(g[1])))
+            else:
+                r.line(head + " " + " · ".join("%s %s" % (c, _n(avg[(dk, c)][0])) for c in SURF if (dk, c) in avg))
+        if not ext:
+            return
+        r.line("  extremes over the elements:")
     comps = []
     for _, c in ext:
         if c not in comps:

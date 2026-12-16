@@ -179,8 +179,11 @@ def namespace(s, args):
             return model.Lines.Item[i]
         if k == "d":
             return model.Domains.Item[i]
-        p = model.Nodes.GetNodeCoord(i)
-        return p
+        r = model.Nodes.GetNodeCoord(i)              # (RPoint3d, code): the docs promise (x, y, z)
+        if comkit.code(r) is None or comkit.code(r) <= 0:
+            raise NxError("no node n%d" % i, "nodes: 1..%d" % model.Nodes.Count)
+        p = r[0]
+        return (p.x, p.y, p.z)
 
     def q(filt=""):
         return filters.select(Snapshot(model, loads=False), filt, model)
