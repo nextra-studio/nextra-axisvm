@@ -129,6 +129,9 @@ class Ctx:
         self.created = {"l": [], "d": [], "n": []}
         self.split_mark = 0
         self.split_early = 0                 # lines split before an op drew its own (reported with that op)
+        self.ids = {}                        # ('sec'|'mat', name) -> id, for this call (a lookup costs up to seconds)
+        self.known = {"sec": {}, "mat": {}}  # compact name -> id, read at most once per call
+        self.colls = None                    # COUNTED collections, kept for the call
         self.groups = {}                     # load group name -> id (made in this call)
         self.case_groups = {}                # case name -> load group name (case X group=Y)
 
@@ -145,6 +148,8 @@ class Ctx:
         counted from zero again, so a later point still splits the line it lands on."""
         self.nodes = None
         self.split_mark = 0
+        self.ids = {}                        # ids shift after a delete too
+        self.known = {"sec": {}, "mat": {}}
 
     @property
     def ni(self):
@@ -157,14 +162,24 @@ class Ctx:
         if not name:
             raise NxError("no material given", "add mat=S 235 (or set defaults: use mat=S 235 sec=IPE 300)")
         name = self.alias_mat.get(name, name)
-        return k.material(self.m, name)
+        key = ("mat", name)
+        if key not in self.ids:
+            self.ids[key] = k.material(self.m, name, self.known["mat"])
+            if "\0read" in self.known["mat"]:          # a later spelling variant finds it without a new read
+                self.known["mat"].setdefault(k._compact(name), self.ids[key])
+        return self.ids[key]
 
     def sec(self, name):
         name = name or self.default.get("sec")
         if not name:
             raise NxError("no cross-section given", "add sec=IPE 300 (or set defaults: use sec=IPE 300)")
         name = self.alias_sec.get(name, name)
-        return k.section(self.m, name)
+        key = ("sec", name)
+        if key not in self.ids:
+            self.ids[key] = k.section(self.m, name, known=self.known["sec"])
+            if "\0read" in self.known["sec"]:          # a later spelling variant finds it without a new read
+                self.known["sec"].setdefault(k._compact(name), self.ids[key])
+        return self.ids[key]
 
 
 def split_kv(rest):
@@ -194,16 +209,17 @@ COUNTED = (("Nodes", "node"), ("Lines", "line"), ("Domains", "domain"), ("NodalS
            ("LineSupports", "line support"), ("Loads", "load"))
 
 
-def _counts(m):
+def _counts(m, colls=None):
+    """Counts of COUNTED; `colls`: the collection objects kept for one call (6 new COM wrappers a line cost 14 ms)."""
     try:
-        return [getattr(m, c).Count for c, _ in COUNTED]
+        return [x.Count for x in colls] if colls else [getattr(m, c).Count for c, _ in COUNTED]
     except Exception:
         return None
 
 
-def _left_over(m, before):
+def _left_over(m, before, colls=None):
     """What a failed line still created before its error ('+1 line, +2 node'), or ''."""
-    after = _counts(m) if before else None
+    after = _counts(m, colls) if before else None
     if not after:
         return ""
     return ", ".join("%+d %s" % (y - x, name) for (_, name), x, y in zip(COUNTED, before, after) if y != x)
@@ -217,7 +233,15 @@ def apply_ops(s, text, r, atomic=False, dry=False):
         line = raw.split("#", 1)[0].strip()
         if not line:
             continue
-        before = None if dry or atomic else _counts(ctx.m)
+        if not dry:
+            from .core import check_stop
+            check_stop("before L%d of %d; the lines before it are reverted" % (no, len(lines)))
+        if not dry and not atomic and ctx.colls is None:
+            try:
+                ctx.colls = [getattr(ctx.m, c) for c, _ in COUNTED]
+            except Exception:
+                ctx.colls = []
+        before = None if dry or atomic else _counts(ctx.m, ctx.colls)
         try:
             res = apply_line(ctx, line, dry)
             ok += 1
@@ -228,7 +252,7 @@ def apply_ops(s, text, r, atomic=False, dry=False):
             if atomic:
                 r.line("L%d `%s`: %s" % (no, trunc(line, 80), _err_text(e)))
                 raise NxError("atomic: stopped at L%d; whole edit reverted (0/%d lines applied)" % (no, ok + fail))
-            left = _left_over(ctx.m, before)
+            left = _left_over(ctx.m, before, ctx.colls)
             if left:
                 residue += 1
             r.line("L%d `%s`: %s%s" % (no, trunc(line, 80), _err_text(e),

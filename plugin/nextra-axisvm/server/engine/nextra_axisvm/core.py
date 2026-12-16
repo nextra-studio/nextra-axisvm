@@ -4,12 +4,47 @@ import os
 import re
 import time
 
-VERSION = "0.2.11"
+VERSION = "0.2.12"
 APPDIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "NextraAxisVM")
 LOCALDIR = os.path.join(os.environ.get("LOCALAPPDATA") or APPDIR, "NextraAxisVM")
 ENGINE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUSY = {"tool": None, "since": None}
 STATE = {}          # per-session state (binding, last code, last image, checkpoints, ...)
+
+# Stop in the Nexiy panel: the panel starts this bridge with NEXTRA_PANEL_RUN=<token> and on Stop writes
+# %LOCALAPPDATA%\NextraAxisVM\stop\<token>. Killing the CLI does not always reach this process (Codex on Windows), so the
+# edit loop checks the file between lines (the edit is then reverted) and every later call of the run is refused.
+PANEL_RUN = re.sub(r"[^\w]", "", os.environ.get("NEXTRA_PANEL_RUN", ""))[:64]
+STOP = {"seen": False}
+
+
+def stop_dir():
+    return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "NextraAxisVM", "stop")
+
+
+def stop_requested():
+    if STOP["seen"]:
+        return True
+    if PANEL_RUN and os.path.exists(os.path.join(stop_dir(), PANEL_RUN)):
+        STOP["seen"] = True
+    return STOP["seen"]
+
+
+def check_stop(where=""):
+    if stop_requested():
+        raise NxError("stopped: Stop was pressed in the panel%s" % (" (%s)" % where if where else ""))
+
+
+def register_panel_run():
+    """<token>.pids: this worker and its parent, for the panel to end them if they do not stop by themselves."""
+    if not PANEL_RUN:
+        return
+    try:
+        os.makedirs(stop_dir(), exist_ok=True)
+        with open(os.path.join(stop_dir(), PANEL_RUN + ".pids"), "a", encoding="utf-8") as f:
+            f.write("%d %d\n" % (os.getpid(), os.getppid()))
+    except Exception:
+        pass
 
 
 class NxError(Exception):
@@ -164,6 +199,7 @@ def dispatch(tool, args):
     t0 = time.time()
     conn.ACTIVE.update(tool=tool, pid=0)          # conn.get() marks the AxisVM busy (Nexiy roams) once a tool attaches
     try:
+        check_stop("this panel run was stopped; nothing more is done")
         if a.has("instance"):
             conn.bind(str(a.get("instance")))
         if tool == "query":

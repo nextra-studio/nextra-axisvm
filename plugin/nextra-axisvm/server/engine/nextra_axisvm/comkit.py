@@ -165,12 +165,41 @@ def _compact(s):
     return re.sub(r"[\s_\-]", "", s).lower()
 
 
-def material(model, name):
-    """Existing material by name, else from the AxisVM catalog (model's design code first, then Eurocode)."""
+def index_of(coll, name):
+    """Id of the item with exactly this name (one COM call, ~3 ms), else 0. Reading the names one by one costs
+    0.2-0.3 s per cross-section (AxisVM builds the whole section object for .Item[i]): a 640-beam edit spent 96 % of
+    its time there (stadium, 2026-12-16)."""
+    try:
+        r = code(coll.IndexOf(name))
+    except Exception:
+        return 0
+    return r if isinstance(r, int) and 0 < r <= coll.Count else 0
+
+
+def _lookup(coll, name, known):
+    """Existing id by exact name, else by name ignoring case/spaces/dashes. `known` (compact name -> id, kept for one
+    edit call) is filled from one read of all names, so a call reads them at most once."""
+    i = index_of(coll, name)
+    if i:
+        return i
+    if known is not None:
+        if "\0read" not in known:
+            for n, j in _names(coll).items():
+                known.setdefault(_compact(n), j)
+            known["\0read"] = True
+        return known.get(_compact(name), 0)
     want = _compact(name)
-    for n, i in _names(model.Materials).items():
+    for n, j in _names(coll).items():
         if _compact(n) == want:
-            return i
+            return j
+    return 0
+
+
+def material(model, name, known=None):
+    """Existing material by name, else from the AxisVM catalog (model's design code first, then Eurocode)."""
+    i = _lookup(model.Materials, name, known)
+    if i:
+        return i
     a = ax()
     codes = []
     try:
@@ -195,15 +224,14 @@ SHAPES = ("csseI", "csseU", "csseL", "csseT", "cssePipe", "csseBox", "csseRectan
 PARAM = re.compile(r"^(rect|rhs|shs|pipe|chs|circle|round)\s+([\d.]+)(?:\s*[x*/ ]\s*([\d.]+))?(?:\s*[x*/ ]\s*([\d.]+))?(?:\s*[x*/ ]\s*([\d.]+))?$", re.I)
 
 
-def section(model, spec, unit=0.001):
+def section(model, spec, unit=0.001, known=None):
     """Existing section by name; parametric 'rect 300x500' / 'rhs 200x100x8' / 'pipe 168.3x8' / 'circle 400'
-    (dimensions in mm unless unit says otherwise); else a catalog profile ('IPE 300', 'HEB200', 'SHS 100x100x5')."""
+    (dimensions in mm unless unit says otherwise); else a catalog profile ('IPE 300', 'HEB200', 'SHS 100x100x5').
+    known: see _lookup (one edit call's name cache)."""
     spec = spec.strip()
-    existing = _names(model.CrossSections)
-    want = _compact(spec)
-    for n, i in existing.items():
-        if _compact(n) == want:
-            return i
+    i = _lookup(model.CrossSections, spec, known)
+    if i:
+        return i
     a = ax()
     cs = model.CrossSections
     m = PARAM.match(spec)

@@ -74,6 +74,7 @@ def main():
     comtypes.CoInitialize()
     threading.Thread(target=watch_parent, daemon=True).start()
     core.clear_stale_activity()
+    core.register_panel_run()
     q = queue.Queue()
     threading.Thread(target=reader, args=(q,), daemon=True).start()
     send({"id": 0, "ok": True, "text": "ready", "images": [], "pid": os.getpid()})
@@ -90,6 +91,9 @@ def main():
             send({"id": rid, "ok": False, "text": "internal error: %s\n%s" % (e, traceback.format_exc(limit=4)), "images": []})
         finally:
             core.BUSY.update(tool=None, since=None)
+        if core.STOP["seen"]:                    # Stop in the panel: this run is over; nothing of it may go on
+            sys.stdout.flush()
+            os._exit(0)
 
 
 if __name__ == "__main__":
