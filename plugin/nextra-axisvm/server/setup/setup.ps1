@@ -155,8 +155,12 @@ else {
         $quickSrc = Join-Path $deps "assistant\quick.js"
         $quickDst = Join-Path $depsDst "assistant\quick.js"
         $quickSame = -not (Test-Path $quickSrc) -or ((Test-Path $quickDst) -and ((Get-FileHash $quickDst).Hash -eq (Get-FileHash $quickSrc).Hash))
+        # the connect service (accounts, own keys): an update to it alone also copies
+        $connSrc = Join-Path $deps "connect\connect.cjs"
+        $connDst = Join-Path $depsDst "connect\connect.cjs"
+        $connSame = -not (Test-Path $connSrc) -or ((Test-Path $connDst) -and ((Get-FileHash $connDst).Hash -eq (Get-FileHash $connSrc).Hash))
         if ((Test-Path $deps) -and -not ((Test-Path $panelDst) -and (Test-Path (Join-Path $depsDst "WebView2Loader.dll")) -and
-                                         ((Get-FileHash $panelDst).Hash -eq (Get-FileHash $panelSrc).Hash) -and $quickSame)) {
+                                         ((Get-FileHash $panelDst).Hash -eq (Get-FileHash $panelSrc).Hash) -and $quickSame -and $connSame)) {
             try { New-Item -ItemType Directory -Force $depsDst | Out-Null; Copy-Item (Join-Path $deps "*") $depsDst -Recurse -Force; Say "  panel files: $depsDst" }
             catch { Say "  WARNING: could not copy $deps to $addons (Nexiy's panel needs it; run Setup.bat as administrator)" "Yellow" }
         }

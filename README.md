@@ -191,6 +191,7 @@ Open AxisVM yourself (any model, or an empty one), go to **Elements**, and click
 | `query` | Text, cheapest first. **Model:** summary → one line per element (section, material, nodes, length, orientation) → detail (releases, loads, contour). **Loads**, **results** (displacements, reactions with sum, member and surface force extremes), **catalog** (sections/materials), **api** (exact signatures, records and enums of *your* AxisVM's COM type library), docs, library, **status** (dialogs with screenshots, even while AxisVM is busy), instances. |
 | `edit` | A compact **shorthand**: one line per action for members, slabs/walls/shells, holes, supports, releases, load cases, loads, combinations, set/delete/select. `@ x=0:6:24` repeats lines. Members are split at shared nodes so the structure connects. Also analysis, DXF/IFC/AXS/PDF import, **Rhino import**, DXF/IFC export, open/save. |
 | `run` | Python with PyAxisVM on the open model, with helpers (`kit`, `h('l3')`, `q('type:beam')`). Supports patch edits, reports the model delta, and adds a checkpoint. |
+| `ops` | A menu of small AxisVM functions with typed inputs: members, surfaces, supports, loads, design, analysis, questions, files and AxisVM's window (tabs, results, views). Every call is one undo step, and `calls:[…]` runs several as one. |
 | `undo` | Revert to a checkpoint through AxisVM's own undo (also Ctrl+Z in AxisVM). It refuses if you changed the model in AxisVM meanwhile. |
 | `memory` | Your preferences and workflows, learned rules (user-approved), mistake log, script library. |
 
@@ -213,15 +214,57 @@ combo ULS = 1.35 G + 1.5 Q
 
 The full AxisVM COM API (204 interfaces, ~5,000 methods) is **not** turned into tools: too many tools confuse a model and cost tokens on every request. The common modelling path is one `edit`. Everything else goes through `run`, guided by `query {scope:'api'}`, which serves exact signatures from the installed version.
 
+### Inside AxisVM: the Nexiy panel
+
+The add-on also has a chat panel of its own inside AxisVM. Click Nexiy on AxisVM's window to open it. The settings button is at
+the top right of the panel.
+
+- **The button in the text box** shows who answers and with which model. Its menu has **Chat** and **Quick** (and **Command**
+  when you switched it on; **Quick** is not included in the download), your connected accounts and the last key you tested under **Advanced**, and **Connect another AI**.
+  The model lists come live from your account or provider.
+- **Settings** has five tabs: **AI**, **Quick & keys**, **Voice**, **Nexiy** and **Commands**.
+- **AI > Nextra AI Chat:** connect your ChatGPT account (through Codex) or your Claude account (through the official Claude
+  Code program). Google sign-in works only for Gemini Code Assist Standard or Enterprise and has not been tested. Mistral
+  account sign-in is not available yet. Under **Advanced** you can use your own API key: OpenAI, Anthropic, Google, Mistral,
+  DeepSeek, Kimi, xAI, OpenRouter, Ollama or a custom server. The first time, Nextra sets up a small helper for these
+  providers. This happens once and does not change your own programs.
+- **AI > External AI Apps:** install Nextra into ChatGPT desktop, Claude / Cowork, Gemini CLI or Mistral Vibe, or use
+  **Universal integration** for any other app that works with MCP. In the Claude desktop app, also add the plugin once under
+  **Customize > Plugins**.
+- Chat needs [Node.js](https://nodejs.org/en/download). Keys are stored by Windows for your user account. Nextra never
+  switches from an account to a paid key by itself.
+
+**While Nexiy works**, you see each step, and the thinking of models that show it. The coloured button says **Stop** (or press
+**Esc**) while the text box is empty. You can also type or say more: in Chat your words go into the running work. A message
+with a file waits until the work ends.
+
+**The answer** starts with the result, then a table with what was made or found. **Check** (amber) is for you to confirm,
+**Problem** (red) is what is wrong, and suggestions under **Next** are buttons. A card with **Undo** takes back everything that
+request changed.
+
+**Pictures and files.** Attach, paste or drop up to 6 per message, 8 MB each. Pictures need a model that can see them.
+
+**Voice** needs an OpenAI or Gemini API key: a ChatGPT, Claude or Google account cannot do it. Set it up under
+**Settings > Voice**. Without it the voice buttons are hidden. The **microphone** button writes what you say into the box. The
+round **talk** button, shown when the box is empty, starts a conversation: speak at any time, also while Nexiy works, to add,
+correct, say *stop* or *undo*. The provider charges speech to your key.
+
+**Nexiy** has four levels of liveliness under **Settings > Nexiy**. On **Playful** (the default) and **Chaos**, it jumps out of
+the chat header while the AI works, and comes back when it is done.
+
 ### Inside AxisVM: the command line
 
-The Nexiy panel's **Command** mode runs the same functions without an AI model. Type a name, and the line asks for each input: points typed one at a time or clicked in a small model view, elements picked there or selected in AxisVM, and options with defaults. Every function and its inputs: [the Commands page](https://nextra.studio/tools/axisvm/docs/commands).
+**Command** mode runs the same functions without an AI model. It is hidden until you show it under **Settings > Commands**.
+Type a name, and the line asks for each input: points typed one at a time or clicked in a small model view, elements picked
+there or selected in AxisVM, and options with defaults. Every function and its inputs: [the Commands page](https://nextra.studio/tools/axisvm/docs/commands).
 
-### Inside AxisVM: LLM mode remembers the chat
+### Inside AxisVM: Chat remembers
 
-**LLM** mode hands each request to your own CLI (Claude Code, Codex or Gemini CLI) as a new run, with the chat so far: recent turns word for word (about 24,000 characters), older ones as one summary line each, and the pictures and files attached earlier (kept in the chat's folder, so a later turn can open them again). **+** (new chat) forgets it all.
+**Chat** keeps one conversation: recent turns word for word (about 24,000 characters), older ones as one summary line each,
+and the pictures and files attached earlier, so a later turn can open them again. **+** (new chat) forgets it all.
 
-Answers come in a short layout (a bold result line, a small table, **Check**), and an **Undo** button under an answer undoes everything that run changed. Checkpoints are kept per AxisVM (`%APPDATA%\NextraAxisVM\instances\checkpoints-<pid>.json`), so the panel can undo what a CLI run changed, and an AI app can undo the panel's changes. The panel is borderless: drag its header to move it, any edge or corner to size it.
+The panel can undo what an account's chat changed, and an AI app can undo the panel's changes. Drag the panel's header to move
+it, and any edge or corner to size it.
 
 ### Rhino → AxisVM
 

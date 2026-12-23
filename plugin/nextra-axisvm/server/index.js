@@ -10,7 +10,7 @@ const os = require("os");
 const { spawn } = require("child_process");
 const readline = require("readline");
 
-const VERSION = "0.2.12";
+const VERSION = "0.2.13";
 const MODE = (process.env.NEXTRA_MODE || "full").toLowerCase();
 // ops (typed function menu for the decision-API assistant) is off the default tool list: every listed tool's schema is
 // paid in tokens by every session. NEXTRA_OPS=1 lists it (the assistant panel, tests, or a user who wants it).
@@ -22,6 +22,14 @@ const first = list => list.find(p => { try { return fs.existsSync(p); } catch { 
 const ENGINE = first([path.join(__dirname, "engine"), path.join(__dirname, "..", "..", "engine")]);
 const SETUP = first([path.join(__dirname, "setup", "setup.ps1"), path.join(__dirname, "..", "..", "setup", "setup.ps1")]);
 
+// the tool registry next to this file: a copy of the bridge without it cannot work, so say so and stop
+let REGISTRY;
+try { REGISTRY = require("./tools.json"); }
+catch (e) {
+  fs.writeSync(2, "nextra bridge: cannot load tools.json (it must be in the same folder as index.js): " + e.message.split("\n")[0] + "\n");
+  process.exit(1);
+}
+
 // where this bridge and its engine are: the AxisVM add-on's panel starts its own worker and the person's CLI from here
 // (not from a temporary folder: an install's staging copy is deleted afterwards and the panel then finds no bridge)
 const TEMPORARY = /[\\/](\.tmp|temp|tmp)[\\/]/i.test(__filename) || __filename.toLowerCase().startsWith(require("os").tmpdir().toLowerCase());
@@ -32,75 +40,11 @@ if (!TEMPORARY) {
 function config() { try { return JSON.parse(fs.readFileSync(path.join(APPDATA, "NextraAxisVM", "config.json"), "utf8").replace(/^﻿/, "")); } catch { return {}; } }
 function pythonPath() { return config().python || path.join(BASE, "venv", "Scripts", "python.exe"); }
 
-const TOOLS = [
-  {
-    name: "view",
-    description: "Image of the AxisVM model with an 8x8 grid (A-H x 1-8) and handle tags (n5 node, l12 line, d3 domain). Crowded → per-cell counts, then focus:'C3:E5'. focus also takes handles 'l3 d1' or a filter 'type:beam' (isolate hides the rest). Results: case|combo + result:'deformed'|'Nx'|'Vz'|'My'|'Mz'. target:'axisvm' = screenshot of AxisVM's own window (its result displays). For how it looks or is arranged; numbers come from query, and an edit's reply already lists what changed.",
-    inputSchema: { type: "object", properties: {
-      target: { type: "string", enum: ["model", "axisvm"] },
-      view: { type: "string", description: "iso|top|front|back|left|right (axisvm: front|top|side|persp)" },
-      focus: { type: "string", description: "cells 'C3:E5' of the last image | handles 'l3 d1' | filter 'type:beam'" },
-      isolate: { type: "boolean" }, tags: { type: "string", enum: ["auto", "on", "off", "nodes"] },
-      case: { type: "string" }, combo: { type: "string" }, result: { type: "string" }, scale: { type: "number" },
-      size: { type: "array", items: { type: "number" }, description: "[w,h] px, default 800x600" },
-    } },
-  },
-  {
-    name: "query",
-    description: "Text, cheapest first. model: summary → list (filter 'type:beam' 'l3 d1' 'section:IPE*' 'vertical' 'sel' 'bbox:…') → level:'detail'. loads: cases, loads per case (filter 'case:G'), combinations. results: case|combo, kind summary|displacements|reactions|forces (N Vy Vz T My Mz)|surface|stresses (members, von Mises)|surface_stresses|line_supports|surface_supports|edges (edge hinges)|design (steel/timber utilisation); filter 'sel' = AxisVM's selection; combo:'envelope:uls'|'envelope:sls' = max/min with the governing combination. Recipes per question: docs 'results'. structure: the frame checked from its numbers (member ends meeting nothing or lying on a member with no node, columns on beams, beams on a level of their own, members placed twice, loose parts with no support); run it after building or changing a structure. catalog: 'IPE 3*' | 'material C30*'. api: the open AxisVM's COM type library ('families' = the whole API by area with Nextra's route; 'family:design'; 'line load'; 'IAxisVMLoads.AddBeamDistributed'; 'RSurfaceAttr'). context: one call for a task (filter: the task in words) → the matching shorthand lines, library scripts and, if needed, API members, under max_bytes. docs, library, status (works while a call runs; 'this session's own … call' is your own call still working, NOT AxisVM busy; shows AxisVM dialogs with a screenshot; answer:'<button>' presses it), instances.",
-    inputSchema: { type: "object", properties: {
-      scope: { type: "string", enum: ["model", "loads", "results", "structure", "catalog", "api", "context", "docs", "library", "status", "instances"] },
-      instance: { type: "string", description: "bind this session to the AxisVM with this file open (or pid); sticky; accepted by every tool" },
-      filter: { type: "string" }, level: { type: "string", enum: ["summary", "list", "detail"] },
-      case: { type: "string" }, combo: { type: "string" }, kind: { type: "string" },
-      limit: { type: "integer" }, offset: { type: "integer" }, name: { type: "string" }, analysis: { type: "string", enum: ["linear", "nonlinear"], description: "results: linear (default) or nonlinear (the last load level)" },
-      answer: { type: "string", description: "status only: press this button in AxisVM's dialog (only if safe / user agreed)" },
-    } },
-  },
-  {
-    name: "edit",
-    description: "Change the model with NextraAxisVM shorthand (one action per line, applied independently, per-line errors; grammar: query {scope:'docs', filter:'shorthand'}), e.g. 'column 0,0,0 0,0,3.5 sec=HEB 200 mat=S 235 @ x=0:6:12'. One AxisVM undo step + checkpoint; replies with the model delta. Also analyze:'linear' (meshes unmeshed domains) | 'nonlinear' + analysis_case (geometric, P-delta; results with analysis:'nonlinear') | 'vibration'|'buckling' + analysis_case (frequencies / critical load factors in the reply), import (.dxf .ifc .axs .pdf, Rhino AxisBridge .json), export (.dxf .ifc), open/save/new. Works only in the AxisVM the user opened.",
-    inputSchema: { type: "object", properties: {
-      ops: { type: "string" }, atomic: { type: "boolean" }, dry_run: { type: "boolean" }, label: { type: "string" },
-      analyze: { type: "string", enum: ["linear", "nonlinear", "vibration", "buckling"] }, analysis_case: { type: "string", description: "nonlinear/vibration/buckling: the load case (its loads / masses / buckling loads)" }, increments: { type: "integer", description: "nonlinear: load increments (10)" }, geometric: { type: "boolean", description: "nonlinear: geometric nonlinearity (true)" }, modes: { type: "integer" }, mesh: { type: "string", description: "'all' | 'd1 d2' | 'all size=0.5'" }, mesh_size: { type: "number" },
-      import: { type: "string" }, import_options: { type: "object" }, export: { type: "string" },
-      open: { type: "string" }, save: { type: "string" }, new: { type: "boolean" },
-    } },
-  },
-  {
-    name: "run",
-    description: "Run Python on the bound AxisVM (one undo step + checkpoint + model delta). Names: app, model (raw COM), ax (enums/records), pyax (PyAxisVM), kit (verified helpers), h('l3'), q('type:beam') → (nodes, lines, domains), snap(), args. Errors come back with the failing lines; fix with patch instead of resending.",
-    inputSchema: { type: "object", properties: {
-      code: { type: "string" },
-      patch: { type: "array", items: { type: "object", properties: { find: { type: "string" }, replace: { type: "string" } }, required: ["find", "replace"] } },
-      lib: { type: "string" }, file: { type: "string" }, args: { type: "object" }, save_as: { type: "string" }, doc: { type: "string" }, label: { type: "string" },
-    } },
-  },
-  {
-    name: "undo",
-    description: "Revert to before a checkpoint (from edit/run replies) or the last N steps, through AxisVM's own undo. Refuses if the model was changed in AxisVM after the checkpoint unless force:true.",
-    inputSchema: { type: "object", properties: { checkpoint: { type: "string" }, steps: { type: "integer" }, list: { type: "boolean" }, force: { type: "boolean" } } },
-  },
-  {
-    name: "memory",
-    description: "User memory outside the plugin. list (call at session start: preferences, workflows, learned rules, script library) | save_pref {text:'key: value'} | set_prefs | save_workflow {name, when, text} | log_mistake {text, fix} | compact (show proposal to user) → set_rules | save_script {name, code, doc} | read_script {name} | delete_script | project (this model's note: codes, loads, decisions, open questions) | save_project {section, text, replace?}.",
-    inputSchema: { type: "object", properties: {
-      action: { type: "string", enum: ["list", "save_pref", "set_prefs", "save_workflow", "log_mistake", "compact", "set_rules", "save_script", "read_script", "delete_script", "project", "save_project"] },
-      section: { type: "string", enum: ["Assumptions", "Loads", "Decisions", "Open questions"] }, replace: { type: "boolean" },
-      text: { type: "string" }, fix: { type: "string" }, name: { type: "string" }, code: { type: "string" }, doc: { type: "string" }, when: { type: "string" },
-    } },
-  },
-  {
-    name: "ops",
-    description: "Typed AxisVM functions (the Nexiy command line's 55: geometry incl. rotate / polar copies, members, surfaces and holes, supports, loads, design, mesh, analysis, structure_check, questions (model, loads, catalog, results), files (save, import, export), and AxisVM's window: tab, show (a result as contours / diagrams), view (direction, wireframe / rendered), show_selected). list → functions with typed slots + the model's cases, combinations, sections, materials; elements → targetable handles; run {fn, args, targets} or a batch run {calls:[{fn,args,targets},…]} = ONE undo step ('$2' = what call 2 made; atomic:true = all or nothing). Each call runs as one shorthand line (shown in the reply).",
-    inputSchema: { type: "object", properties: {
-      action: { type: "string", enum: ["list", "elements", "selection", "run"] },
-      fn: { type: "string" }, args: { type: "object" }, targets: { type: "array", items: { type: "string" } },
-      calls: { type: "array", items: { type: "object", properties: { fn: { type: "string" }, args: { type: "object" }, targets: { type: "array", items: { type: "string" } } }, required: ["fn"] } },
-      atomic: { type: "boolean" }, label: { type: "string" }, limit: { type: "integer" },
-    } },
-  },
-].filter(t => (MODE !== "ask" || t.name === "view" || t.name === "query") && (t.name !== "ops" || OPS));
+// name, description, inputSchema and MCP annotations of every tool live in tools.json; `permission` (read | write)
+// is for this bridge only and is not sent over MCP. Ask mode lists the read tools.
+const TOOLS = REGISTRY
+  .filter(t => (MODE !== "ask" || t.permission === "read") && (t.name !== "ops" || OPS))
+  .map(({ permission, ...tool }) => tool);
 
 // ---------------------------------------------------------------- setup state
 function setupStatus() { try { return JSON.parse(fs.readFileSync(path.join(BASE, "setup-status.json"), "utf8").replace(/^﻿/, "")); } catch { return null; } }
