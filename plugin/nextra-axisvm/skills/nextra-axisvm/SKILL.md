@@ -49,7 +49,7 @@ AxisVM's window follows the tools (the tab of what an edit changed, the result o
 Vibration and buckling: `edit {analyze:'vibration', analysis_case:'G', modes:6}` (masses from that case's loads; frequencies in the reply) and `edit {analyze:'buckling', analysis_case:'P'}` (critical load factors). Geometric nonlinear (P-delta) of one load case: `edit {analyze:'nonlinear', analysis_case:'Q', increments:10}`, then `query {scope:'results', case:'Q', analysis:'nonlinear'}` (the full-load level); for a combination, make a load case with the factored loads first. RC design goes through `run` (`query {scope:'api', filter:'family:design'}`).
 
 ## Every edit returns
-`ok|partial|FAILED: n/m lines applied`, per-line results, `model delta` (`+` added, `~` changed, `-` removed), `checkpoint cN`. On partial, resend **only** the failed lines. `undo {checkpoint:'cN'}` reverts through AxisVM's own undo (also Ctrl+Z in AxisVM). If the user edited in AxisVM meanwhile, undo refuses; ask before `force:true`.
+`ok|partial|FAILED: n/m lines applied`, per-line results, `model delta` (`+` added, `~` changed, `-` removed), `checkpoint cN`. On partial, resend **only** the failed lines. `undo {checkpoint:'cN'}` reverts through AxisVM's own undo (also Ctrl+Z in AxisVM). If the user edited in AxisVM meanwhile, undo refuses; ask before `force:true`. An analysis clears AxisVM's undo steps: changes made before it cannot be undone. Before a trial change that will be analysed, note the old values so you can set them back.
 
 ## Import
 - DXF / IFC / AXS / PDF: `edit {import:'C:/…/plan.dxf', import_options:{unit:'mm', plane:'xy'}}` (AxisVM's own importers).

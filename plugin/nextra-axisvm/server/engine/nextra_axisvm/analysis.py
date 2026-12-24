@@ -357,7 +357,7 @@ def analyze(s, kind, mesh_size, r):
         raise NxError("linear analysis failed (%s)%s" % (conn.error_name(code) if isinstance(code, int) else code,
                                                       "; AxisVM shows: " + "; ".join(t for t, _ in dlg) if dlg else ""),
                       "check supports (mechanism?), meshes, and AxisVM's messages; query {scope:'status'}")
-    r.line("linear analysis done. Results: query {scope:'results', case:'…'|combo:'…'} · picture: view {target:'axisvm'}")
+    r.line("linear analysis done. Results: query {scope:'results', case:'…'|combo:'…'} · picture: view {target:'axisvm'} · undo cannot take back changes made before this analysis")
     from . import follow
     try:   # the case of the newest load: what the person just put on (a default case is often empty)
         n = m.Loads.Count

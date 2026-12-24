@@ -45,7 +45,7 @@ def run(a, r):
         c = k.code(rc)
         if not (isinstance(c, int) and c > 0):
             import time as _t
-            for _ in range(10):                          # the new model can take a few seconds to appear (X8, -105)
+            for _ in range(40):                          # the new model can take seconds to appear (-105; 4 s measured in 27, more on a busy PC)
                 _t.sleep(0.5)
                 try:
                     empty = (s.model.Nodes.Count, s.model.Lines.Count, s.model.Domains.Count) == (0, 0, 0)

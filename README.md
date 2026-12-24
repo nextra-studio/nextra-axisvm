@@ -140,7 +140,7 @@ Try **Settings > AI > External AI Apps > Connect** first. If it fails, add the t
 { "mcpServers": { "nextra-axisvm": { "command": "node", "args": ["C:/full/path/to/index.js"] } } }
 ```
 
-**Mistral Vibe:** open `~/.vibe/config.toml` (Windows: `%USERPROFILE%\.vibe\config.toml`), add this at the end, and restart Vibe. In the Vibe desktop app, also switch on local MCP servers in its settings.
+**Mistral Vibe:** open `~/.vibe/config.toml` (Windows: `%USERPROFILE%\.vibe\config.toml`), add this at the end, and restart Vibe. In the Vibe desktop app, choose **Code** at the top left: Nextra does not work under **Work**.
 
 ```toml
 [[mcp_servers]]
@@ -185,6 +185,14 @@ Setup installs the add-on. To start linking, open AxisVM yourself, go to **Eleme
 
 </details>
 
+### Get new versions
+
+**Nextra for AxisVM does not update by itself.** AxisVM has no package manager like Rhino. New features and support for new AI models come with a new version:
+
+1. Look at the newest version and its date on [nextra.studio/tools/axisvm/install](https://nextra.studio/tools/axisvm/install) now and then. The Nextra panel also tells you when a newer version is out.
+2. Download the setup again, close AxisVM and run **Setup.bat** again. Your settings stay.
+3. New Claude or ChatGPT models: open **Settings > AI > Nextra AI Chat** in the panel and click **Update** if you see it.
+
 ### Try it
 
 Open AxisVM yourself (any model, or an empty one), go to **Elements**, and click the **green Nextra “N” icon** to start linking. Keep AxisVM open, then:
@@ -219,7 +227,7 @@ Open AxisVM yourself (any model, or an empty one), go to **Elements**, and click
 | `edit` | A compact **shorthand**: one line per action for members, slabs/walls/shells, holes, supports, releases, load cases, loads, combinations, set/delete/select. `@ x=0:6:24` repeats lines. Members are split at shared nodes so the structure connects. Also analysis, DXF/IFC/AXS/PDF import, **Rhino import**, DXF/IFC export, open/save. |
 | `run` | Python with PyAxisVM on the open model, with helpers (`kit`, `h('l3')`, `q('type:beam')`). Supports patch edits, reports the model delta, and adds a checkpoint. |
 | `ops` | A menu of small AxisVM functions with typed inputs: members, surfaces, supports, loads, design, analysis, questions, files and AxisVM's window (tabs, results, views). Every call is one undo step, and `calls:[…]` runs several as one. |
-| `undo` | Revert to a checkpoint through AxisVM's own undo (also Ctrl+Z in AxisVM). It refuses if you changed the model in AxisVM meanwhile. |
+| `undo` | Revert to a checkpoint through AxisVM's own undo (also Ctrl+Z in AxisVM). It refuses if you changed the model in AxisVM meanwhile. An analysis clears AxisVM's undo steps: changes made before it cannot be undone. |
 | `memory` | Your preferences and workflows, learned rules (user-approved), mistake log, script library. |
 
 Example `edit`, a complete frame in 12 lines:
@@ -250,8 +258,8 @@ the top right of the panel.
   when you switched it on; **Quick** is not included in the download), your connected accounts and the last key you tested under **Advanced**, and **Connect another AI**.
   The model lists come live from your account or provider.
 - **Settings** has five tabs: **AI**, **Quick & keys**, **Voice**, **Nexiy** and **Commands**.
-- **AI > Nextra AI Chat:** connect your ChatGPT account (through Codex) or your Claude account (through the official Claude
-  Code program). Google and Mistral account sign-in are not available yet. Under **Advanced** you can use your own API key: OpenAI, Anthropic, Google, Mistral,
+- **AI > Nextra AI Chat:** connect your ChatGPT account (through Codex), your Claude account (through the official Claude
+  Code program) or your Google account (through the official Antigravity program). Signing in with a Mistral account is not available yet. Under **Advanced** you can use your own API key: OpenAI, Anthropic, Google, Mistral,
   DeepSeek, Kimi, xAI, OpenRouter, Ollama or a custom server. The first time, Nextra sets up a small helper for these
   providers. This happens once and does not change your own programs.
 - **AI > External AI Apps:** install Nextra into ChatGPT desktop, Claude / Cowork, Antigravity or Mistral Vibe, or use

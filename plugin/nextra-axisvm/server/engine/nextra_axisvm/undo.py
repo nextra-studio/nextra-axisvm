@@ -4,6 +4,8 @@ Every edit/run is wrapped as: snapshot → model.SaveUndo('Nextra cN …') → B
 AxisVM undo step (the user can also press Ctrl+Z in AxisVM). `undo` calls model.Undo() once per checkpoint, newest first,
 and verifies after each step that the model matches the snapshot taken before that checkpoint. If the model changed
 after the last checkpoint (a manual edit in AxisVM sits on top of the stack), it refuses unless force:true.
+An analysis empties AxisVM's undo stack (measured on AxisVM 27, 2026-12-24: Undo returns and changes nothing). Changes made
+after the analysis can still be undone; older ones cannot, and the reply says so.
 
 The checkpoint list belongs to the AxisVM instance, not to one worker: it is kept in
 %APPDATA%/NextraAxisVM/instances/checkpoints-<pid>.json, so the Nexiy panel can undo what a CLI run (its own bridge and
@@ -15,6 +17,10 @@ import os
 
 from .core import STATE, NxError
 from .modeldata import Snapshot, delta
+
+
+GONE = "an analysis ran after this change, and AxisVM clears its undo steps when it analyses"
+BACK = "tell the user; make the opposite change with edit, or open an earlier saved file"
 
 
 def _file():
@@ -71,7 +77,7 @@ def reset():
 
 
 def analysed():
-    """An analysis ran: mark existing checkpoints (AxisVM's undo across an analysis is not reliable)."""
+    """An analysis ran: mark existing checkpoints (it empties AxisVM's undo stack)."""
     for c in _cps():
         c["analysed"] = True
     _save()
@@ -157,10 +163,21 @@ def run(a, r):
     if cur != todo[-1]["after"] and not a.bool("force"):
         raise NxError("the model changed after checkpoint %s (edited in AxisVM?)" % todo[-1]["id"],
                       "undo would first revert those manual changes. Ask the user; then undo {…, force:true}, or Ctrl+Z in AxisVM")
+    done = 0
     for c in reversed(todo):
         m.Undo()
         now = Snapshot(m, loads=False).signature()
         ok = now == c["before"]
+        if not ok and now == cur and not c.get("empty"):        # AxisVM had nothing left to undo
+            why = "%s was not undone, this change is still in the model: %s" % (c["id"], GONE if c.get("analysed") else
+                                                                    "AxisVM has no undo step left (an analysis or opening a file clears them)")
+            if not done:
+                raise NxError(why, BACK)
+            r.line(why)
+            r.line("hint: " + BACK)
+            break
+        cur = now
+        done += 1
         r.line("%s: %s %s" % (c["id"], "reverted" if ok else "undo applied, but the model differs from the snapshot", c["label"]))
         cps.remove(c)
         _save()

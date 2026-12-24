@@ -95,6 +95,28 @@ def run(a, r):
 _ATTACH = {"CreateObject", "GetActiveObject", "Dispatch", "DispatchEx", "EnsureDispatch"}
 _ANALYSIS = {"LinearAnalysis", "NonLinearAnalysis"}
 _CALC = {"Vibration", "Buckling"}
+# calls that wait for the person: nobody sees the question, and every later call waits behind it. input() would even read the
+# bridge's own messages, which come in on the same stdin
+_WAITS = {"input", "MessageBox", "MessageBoxW", "MessageBoxA", "MessageBoxEx", "mainloop", "getch", "getwch", "askstring", "askinteger",
+          "askfloat", "askokcancel", "askyesno", "askquestion", "askretrycancel", "askopenfilename", "asksaveasfilename", "askdirectory",
+          "showinfo", "showwarning", "showerror", "set_trace", "breakpoint"}
+
+
+def _waits(tree):
+    """the call in this code that would wait for a person, or None; a function of the code's own with that name is not one"""
+    import ast
+    own = {n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call):
+            f = n.func
+            name = f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else ""
+            if name in _WAITS and name not in own:
+                return name
+            if name == "read" or name == "readline":
+                v = getattr(f, "value", None)
+                if isinstance(v, ast.Attribute) and v.attr == "stdin":
+                    return "stdin." + name
+    return None
 
 
 def define_arity():
@@ -128,6 +150,10 @@ def lint(code, arity=None):
         tree = ast.parse(code)
     except SyntaxError:
         return [], None
+    w = _waits(tree)
+    if w:
+        return [], ("%s waits for an answer nobody can give here, and AxisVM's tools stand still until then" % w,
+                    "take the value from args or from the model (query, h('l3'), q('type:beam')); print() what the person should know")
     warns, n_an, in_loop = [], 0, 0
 
     def name(f):
