@@ -1,11 +1,11 @@
-// service/main.ts
+// packages/connect/service/main.ts
 var import_node_readline3 = require("node:readline");
 
-// service/apps.ts
-var import_node_fs2 = require("node:fs");
-var import_node_path2 = require("node:path");
+// packages/connect/service/apps.ts
+var import_node_fs4 = require("node:fs");
+var import_node_path5 = require("node:path");
 
-// registry.ts
+// packages/connect/registry.ts
 var RUNTIMES = [
   { id: "codex", provider: "OpenAI", account: "ChatGPT account", runtime: "Codex", button: "Continue with ChatGPT" },
   {
@@ -20,9 +20,9 @@ var RUNTIMES = [
     id: "gemini",
     provider: "Google",
     account: "Google account",
-    runtime: "Gemini CLI",
+    runtime: "Antigravity",
     button: "Continue with Google",
-    note: "For Gemini Code Assist Standard or Enterprise. Google ended this for personal accounts: use a Gemini API key below."
+    blocked: "Signing in with Google is not available yet. Use a Gemini API key below."
   },
   {
     id: "mistral",
@@ -30,13 +30,15 @@ var RUNTIMES = [
     account: "Mistral account",
     runtime: "Mistral Vibe",
     button: "Continue with Mistral",
-    blocked: "Mistral has to approve account sign-in in other apps first. Use a Mistral API key below."
+    // Mistral's terms (commercial 2.2(i), 25 Sep 2026) want written authorization to combine Vibe with a product offered to
+    // others: take this line out once Mistral has given it
+    blocked: "Signing in with Mistral is not available yet. Use a Mistral API key below."
   }
 ];
 var APPS = [
   { id: "openai", provider: "OpenAI", target: "ChatGPT desktop", method: "Plugin" },
   { id: "anthropic", provider: "Anthropic", target: "Claude / Cowork", method: "Plugin" },
-  { id: "google", provider: "Google", target: "Gemini", method: "MCP + Skills" },
+  { id: "google", provider: "Google", target: "Antigravity", method: "MCP + Skills" },
   { id: "mistral", provider: "Mistral", target: "Vibe Work", method: "MCP + Skills" }
 ];
 var KEYS = [
@@ -54,10 +56,10 @@ var KEYS = [
 var runtimeOf = (id) => RUNTIMES.find((r) => r.id === id);
 var keyOf = (id) => KEYS.find((k) => k.id === id);
 
-// service/rpc.ts
+// packages/connect/service/rpc.ts
 var import_node_readline = require("node:readline");
 
-// service/util.ts
+// packages/connect/service/util.ts
 var import_node_child_process = require("node:child_process");
 var import_node_fs = require("node:fs");
 var import_node_path = require("node:path");
@@ -280,7 +282,7 @@ function jobState(id) {
 }
 var cancelJob = (id) => jobs.get(id)?.abort.abort();
 
-// service/rpc.ts
+// packages/connect/service/rpc.ts
 var RpcError = class extends Error {
   code;
   data;
@@ -419,381 +421,18 @@ var Mcp = class _Mcp {
   }
 };
 
-// service/apps.ts
-var states = {};
-var reading = /* @__PURE__ */ new Set();
-var name = () => facts.servers[0]?.name ?? "nextra";
-var repo = () => `nextra-studio/${name()}`;
-var isDir = (p) => {
-  try {
-    return (0, import_node_fs2.statSync)(p).isDirectory();
-  } catch {
-    return false;
-  }
-};
-function skillsRoot() {
-  const d = facts.pluginDir;
-  if (!d) return void 0;
-  if (isDir((0, import_node_path2.join)(d, "skills"))) return (0, import_node_path2.join)(d, "skills");
-  return (0, import_node_fs2.existsSync)((0, import_node_path2.join)(d, name(), "SKILL.md")) || (0, import_node_fs2.existsSync)((0, import_node_path2.join)(d, "SKILL.md")) ? d : void 0;
-}
-function skills() {
-  const r = skillsRoot();
-  if (!r) return [];
-  const many = (0, import_node_fs2.readdirSync)(r).filter((n) => (0, import_node_fs2.existsSync)((0, import_node_path2.join)(r, n, "SKILL.md"))).map((n) => [n, (0, import_node_path2.join)(r, n)]);
-  return many.length || !(0, import_node_fs2.existsSync)((0, import_node_path2.join)(r, "SKILL.md")) ? many : [[name(), r]];
-}
-var skillFile = () => {
-  const r = skillsRoot();
-  const p = [r && (0, import_node_path2.join)(r, name(), "SKILL.md"), facts.pluginDir && (0, import_node_path2.join)(facts.pluginDir, "SKILL.md")].find((x) => x && (0, import_node_fs2.existsSync)(x));
-  return p || void 0;
-};
-var VIBE = () => process.env.VIBE_HOME || (0, import_node_path2.join)(HOME, ".vibe");
-var slash = (p) => p.replace(/\\/g, "/");
-function codexHas(toml, n, cached) {
-  for (const part of toml.split(/^(?=\s*\[)/m)) {
-    const m = /^\s*\[plugins\."([^"@]+)@([^"]+)"\]/.exec(part);
-    if (m && m[1] === n && !/^\s*enabled\s*=\s*false/m.test(part) && cached(m[2])) return true;
-  }
-  return false;
-}
-async function listed(id) {
-  if (id === "mistral") {
-    if (!which("vibe") && !isDir(VIBE())) return void 0;
-    try {
-      return new RegExp(`^\\s*name\\s*=\\s*"${name()}"`, "m").test((0, import_node_fs2.readFileSync)((0, import_node_path2.join)(VIBE(), "config.toml"), "utf8"));
-    } catch {
-      return false;
-    }
-  }
-  const p = which({ openai: "codex", anthropic: "claude", google: "gemini" }[id]);
-  if (!p) return void 0;
-  if (id === "google") {
-    try {
-      return !!JSON.parse((0, import_node_fs2.readFileSync)((0, import_node_path2.join)(HOME, ".gemini", "settings.json"), "utf8")).mcpServers?.[name()];
-    } catch {
-      return false;
-    }
-  }
-  if (id === "openai") {
-    const home2 = process.env.CODEX_HOME || (0, import_node_path2.join)(HOME, ".codex");
-    let toml = "";
-    try {
-      toml = (0, import_node_fs2.readFileSync)((0, import_node_path2.join)(home2, "config.toml"), "utf8");
-    } catch {
-      return false;
-    }
-    return codexHas(toml, name(), (market) => isDir((0, import_node_path2.join)(home2, "plugins", "cache", market, name())));
-  }
-  const r = await run(p, ["plugin", "list", "--json"], { ms: 45e3 });
-  if (r.timedOut) throw new Told("The app did not answer in time. Check again.");
-  if (r.code !== 0) {
-    const why = short(r.err || r.out, 160);
-    throw new Told(`The app could not list its plugins.${why ? ` "${why}"` : " Check again."}`);
-  }
-  const j = JSON.parse(r.out.slice(Math.max(0, r.out.search(/[[{]/))));
-  const all = Array.isArray(j) ? j : j.installed ?? j.plugins ?? [];
-  return all.some((x) => {
-    const n = String(x.id ?? x.pluginId ?? x.name ?? "");
-    return (n === name() || n.startsWith(`${name()}@`)) && x.enabled !== false && x.installed !== false;
-  });
-}
-async function look(id) {
-  if (reading.has(id)) return;
-  reading.add(id);
-  try {
-    const c = await listed(id), at = c ? configured(id) : void 0;
-    states[id] = c === void 0 ? { installed: false, connected: false } : at && !(0, import_node_fs2.existsSync)(at) ? { installed: true, connected: false, problem: "Nextra here needs an update: press Connect." } : { installed: true, connected: c };
-  } catch (e) {
-    states[id] = { installed: true, connected: null, problem: short(e.message, 240) };
-  } finally {
-    reading.delete(id);
-  }
-}
-function appStates(again) {
-  for (const a of APPS) if (again || !states[a.id]) void look(a.id);
-  return Object.fromEntries(APPS.map((a) => [a.id, { ...states[a.id] ?? { installed: false, connected: null }, ...reading.has(a.id) ? { checking: true } : {} }]));
-}
-var WHERE = {
-  openai: "The Codex part of ChatGPT desktop was not found on this computer. Install ChatGPT desktop with Codex, then try again.",
-  anthropic: 'Claude Code was not found on this computer. For Claude desktop use "Get plugin package" below and add it under Customize, Plugins.',
-  google: 'Gemini CLI was not found on this computer. Use "Universal integration" below for other Gemini apps.',
-  mistral: "Mistral Vibe was not found on this computer. Install it, then try again."
-};
-function source() {
-  for (const d of [facts.pluginDir && (0, import_node_path2.join)(facts.pluginDir, "..", "..")]) if (d && (0, import_node_fs2.existsSync)((0, import_node_path2.join)(d, ".claude-plugin", "marketplace.json")) && (0, import_node_fs2.existsSync)((0, import_node_path2.join)(d, ".agents", "plugins", "marketplace.json"))) return d;
-  return repo();
-}
-function copySkills(to) {
-  const all = skills();
-  if (!all.length) throw new Told(`The Nextra tools were added, but the skill is not part of this installation. Reinstall ${facts.product}, then press Connect again.`);
-  for (const [n, from] of all) (0, import_node_fs2.cpSync)(from, (0, import_node_path2.join)(to, n), { recursive: true });
-}
-var filesIn = (d) => (0, import_node_fs2.readdirSync)(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? filesIn((0, import_node_path2.join)(d, e.name)) : [(0, import_node_path2.join)(d, e.name)]);
-function sameSkills(to) {
-  const all = skills();
-  return all.length > 0 && all.every(([n, from]) => filesIn(from).every((f) => {
-    try {
-      return (0, import_node_fs2.readFileSync)(f).equals((0, import_node_fs2.readFileSync)((0, import_node_path2.join)(to, n, (0, import_node_path2.relative)(from, f))));
-    } catch {
-      return false;
-    }
-  }));
-}
-var readJson = (p) => {
-  try {
-    return JSON.parse((0, import_node_fs2.readFileSync)(p, "utf8"));
-  } catch {
-    return void 0;
-  }
-};
-var older = (a, b) => a.localeCompare(b, void 0, { numeric: true }) < 0;
-var CODEX = () => process.env.CODEX_HOME || (0, import_node_path2.join)(HOME, ".codex");
-var CLAUDE = () => process.env.CLAUDE_CONFIG_DIR || (0, import_node_path2.join)(HOME, ".claude");
-var wanted = (kind) => String(facts.pluginDir && readJson((0, import_node_path2.join)(facts.pluginDir, kind, "plugin.json"))?.version || facts.version || "");
-var vibeBlock = (toml) => toml.split(/^(?=[ \t]*\[)/m).find((p) => /^[ \t]*\[\[mcp_servers\]\]/.test(p) && new RegExp(`^[ 	]*name[ 	]*=[ 	]*"${name()}"`, "m").test(p));
-function configured(id) {
-  if (id === "google") return readJson((0, import_node_path2.join)(HOME, ".gemini", "settings.json"))?.mcpServers?.[name()]?.args?.[0];
-  if (id !== "mistral") return void 0;
-  let toml = "";
-  try {
-    toml = (0, import_node_fs2.readFileSync)((0, import_node_path2.join)(VIBE(), "config.toml"), "utf8");
-  } catch {
-    return void 0;
-  }
-  const m = /^[ \t]*args[ \t]*=[ \t]*\[[ \t]*("(?:\\.|[^"\\])*"|'[^']*')/m.exec(vibeBlock(toml) ?? "")?.[1];
-  if (!m) return void 0;
-  if (m.startsWith("'")) return m.slice(1, -1);
-  try {
-    return JSON.parse(m);
-  } catch {
-    return void 0;
-  }
-}
-var elsewhere = (id) => {
-  const c = configured(id);
-  return !!c && !!facts.bridge && slash(c).toLowerCase() !== slash(facts.bridge).toLowerCase();
-};
-function refresher(id, cli) {
-  const n = name(), ours = `${n}@${n}`;
-  const result = (now, want) => older(now, want) ? `version ${now} is installed; ${want} is not available from the plugin's source yet` : "updated";
-  if (id === "anthropic") {
-    const installed = () => {
-      const have = readJson((0, import_node_path2.join)(CLAUDE(), "plugins", "installed_plugins.json"))?.plugins?.[ours];
-      return String((Array.isArray(have) ? have.find((x) => x.scope === "user") ?? have[0] : have)?.version ?? "");
-    };
-    const want = wanted(".claude-plugin");
-    if (!installed() || !older(installed(), want)) return void 0;
-    return async () => {
-      const src = source(), known3 = readJson((0, import_node_path2.join)(CLAUDE(), "plugins", "known_marketplaces.json"))?.[n]?.source?.path;
-      if (known3 && (!(0, import_node_fs2.existsSync)(known3) || src !== repo() && (0, import_node_path2.resolve)(known3) !== (0, import_node_path2.resolve)(src))) {
-        await cli(["plugin", "marketplace", "remove", n]);
-        await cli(["plugin", "marketplace", "add", src]);
-        await cli(["plugin", "install", ours, "--scope", "user"]);
-      } else {
-        await cli(["plugin", "marketplace", "update", n]);
-        await cli(["plugin", "update", ours, "--scope", "user"]);
-      }
-      return result(installed(), want);
-    };
-  }
-  if (id === "openai") {
-    const installed = () => {
-      try {
-        return (0, import_node_fs2.readdirSync)((0, import_node_path2.join)(CODEX(), "plugins", "cache", n, n)).filter((v) => /^\d+\.\d+/.test(v)).sort((a, b) => older(a, b) ? -1 : 1).pop() ?? "";
-      } catch {
-        return "";
-      }
-    };
-    const want = wanted(".codex-plugin");
-    if (!installed() || !older(installed(), want)) return void 0;
-    return async () => {
-      const src = source();
-      let toml = "";
-      try {
-        toml = (0, import_node_fs2.readFileSync)((0, import_node_path2.join)(CODEX(), "config.toml"), "utf8");
-      } catch {
-      }
-      if (src === repo() && new RegExp(`^\\[marketplaces\\.(?:${n}|"${n}")\\][^\\[]*?^source_type[ \\t]*=[ \\t]*"git"`, "m").test(toml)) {
-        await cli(["plugin", "marketplace", "upgrade", n]);
-        await cli(["plugin", "add", ours]);
-      } else {
-        await cli(["plugin", "marketplace", "remove", n], /not (found|configured|added)/i);
-        try {
-          await cli(["plugin", "marketplace", "add", src]);
-          await cli(["plugin", "add", ours]);
-        } catch (e) {
-          throw new Told(`The old Nextra plugin was removed, but the new one could not be added. Check the internet connection, then press Connect again. ${e.message}`);
-        }
-      }
-      return result(installed(), want);
-    };
-  }
-  const dir = (0, import_node_path2.join)(HOME, ".gemini", "skills"), to = id === "google" ? dir : (0, import_node_path2.join)(VIBE(), "skills");
-  const moved = elsewhere(id);
-  if (!moved && (!skills().length || sameSkills(to))) return void 0;
-  return async () => {
-    if (moved && id === "google") {
-      await cli(["mcp", "remove", "--scope", "user", n], /not found/i);
-      await cli(["mcp", "add", "--scope", "user", n, "node", slash(facts.bridge)]);
-    } else if (moved) {
-      const f = (0, import_node_path2.join)(VIBE(), "config.toml"), old = (0, import_node_fs2.readFileSync)(f, "utf8"), block = vibeBlock(old);
-      (0, import_node_fs2.copyFileSync)(f, `${f}.before-nextra`);
-      (0, import_node_fs2.writeFileSync)(f, old.replace(block, () => block.replace(/^([ \t]*args[ \t]*=[ \t]*\[[ \t]*)("(?:\\.|[^"\\])*"|'[^']*')/m, (_, a) => a + JSON.stringify(slash(facts.bridge)))));
-    }
-    copySkills(to);
-    return "updated";
-  };
-}
-function vibeToml(old, n, bridge) {
-  const flat = old.replace(/"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'[^'\n]*'|#[^\n]*/g, (m) => (m[0] === "#" ? " " : "x").repeat(m.length));
-  const at = (r, s, i) => {
-    r.lastIndex = i;
-    return r.exec(s)?.[0];
-  };
-  let t = old, depth = 0;
-  for (let i = old.startsWith("\uFEFF") ? 1 : 0, start2 = true; i < flat.length; i++) {
-    if (start2 && !depth) {
-      if (at(/[ \t]*\[/y, flat, i)) break;
-      const key = at(/[ \t]*(?:mcp_servers|"mcp_servers"|'mcp_servers')[ \t]*=[ \t]*/y, old, i);
-      if (key) {
-        const empty = at(/\[\s*\]/y, flat, i + key.length);
-        if (!empty) throw new Told(`Mistral Vibe's config.toml already lists connectors as "mcp_servers = [...]", which Nextra cannot add to without breaking the file, so it was not changed. Turn them into [[mcp_servers]] entries, then try again.`);
-        const end = i + key.length + empty.length;
-        t = old.slice(0, i) + old.slice(end + (at(/[^\n]*\n?/y, old, end)?.length ?? 0));
-        break;
-      }
-    }
-    if (flat[i] === "[" || flat[i] === "{") depth++;
-    else if (flat[i] === "]" || flat[i] === "}") depth--;
-    start2 = flat[i] === "\n";
-  }
-  return `${t}${t && !t.endsWith("\n") ? "\n" : ""}
-[[mcp_servers]]
-name = "${n}"
-transport = "stdio"
-command = "node"
-args = [${JSON.stringify(slash(bridge))}]
-`;
-}
-function appConnect(id) {
-  const app = APPS.find((a) => a.id === id);
-  if (!app) throw new Told("Unknown app.");
-  const cli = async (args, again = /already/i) => {
-    const p = which({ openai: "codex", anthropic: "claude", google: "gemini", mistral: "vibe" }[id]);
-    let r = await run(p, args, { ms: 5 * 6e4 });
-    if (r.code !== 0 && /access is denied|EPERM|EBUSY|os error (5|32)\b/i.test(r.out + r.err)) {
-      await new Promise((s) => setTimeout(s, 2e3));
-      r = await run(p, args, { ms: 5 * 6e4 });
-    }
-    if (r.code !== 0 && !again.test(r.out + r.err)) throw new Told(`${app.target} did not accept the plugin. "${short(r.err || r.out, 240)}"`);
-  };
-  const n = name();
-  const install = {
-    anthropic: async () => {
-      await cli(["plugin", "marketplace", "add", source()]);
-      await cli(["plugin", "install", `${n}@${n}`, "--scope", "user"]);
-      return "plugin installed";
-    },
-    openai: async () => {
-      await cli(["plugin", "marketplace", "add", source()]);
-      await cli(["plugin", "add", `${n}@${n}`]);
-      return "plugin installed";
-    },
-    google: async () => {
-      await cli(["mcp", "add", "--scope", "user", n, "node", slash(facts.bridge)]);
-      copySkills((0, import_node_path2.join)(HOME, ".gemini", "skills"));
-      return "tools and skills added";
-    },
-    mistral: async () => {
-      const f = (0, import_node_path2.join)(VIBE(), "config.toml");
-      (0, import_node_fs2.mkdirSync)(VIBE(), { recursive: true });
-      const old = (0, import_node_fs2.existsSync)(f) ? (0, import_node_fs2.readFileSync)(f, "utf8") : "";
-      const next2 = vibeToml(old, n, facts.bridge);
-      if (old) (0, import_node_fs2.copyFileSync)(f, `${f}.before-nextra`);
-      (0, import_node_fs2.writeFileSync)(f, next2);
-      copySkills((0, import_node_path2.join)(VIBE(), "skills"));
-      return "tools and skills added";
-    }
-  };
-  let had = false;
-  const steps = [
-    ["find", `Find ${app.target}`, async () => {
-      const c = await listed(id);
-      if (c === void 0) throw new Told(WHERE[id]);
-      had = c;
-      return c ? "Nextra is already there" : "found";
-    }],
-    ["install", "Add Nextra", async (c) => {
-      if (had) {
-        const update = refresher(id, cli);
-        if (update) {
-          c.detail("Updating. This can take a minute.");
-          return update();
-        }
-        if ((id === "google" || id === "mistral") && !skills().length) copySkills("");
-        return "already added";
-      }
-      c.detail("This can take a minute.");
-      return install[id]();
-    }],
-    ["tools", "Check the Nextra tools", async () => (await appTest()).text],
-    ["verify", `Check in ${app.target}`, async () => {
-      await look(id);
-      if (!states[id]?.connected) throw new Told(states[id]?.problem ?? `${app.target} does not list Nextra yet. Restart it and check again.`);
-      const left = { openai: "Restart ChatGPT desktop and start a new chat.", anthropic: "Start a new chat in Claude. In Claude desktop, add the plugin once under Customize, Plugins.", google: "Start a new Gemini session.", mistral: "Start a new Vibe session." }[id];
-      states[id].step = left;
-      return left;
-    }]
-  ];
-  return startJob(steps);
-}
-async function appTest() {
-  if (!facts.bridge || !(0, import_node_fs2.existsSync)(facts.bridge)) throw new Told(`The ${facts.product} tools were not found. Reinstall ${facts.product}.`);
-  const m = await Mcp.open({ name: name(), command: "node", args: [facts.bridge], env: facts.servers[0]?.env }, accountEnv(), 3e4);
-  try {
-    const tools = m.tools.map((t) => t.name);
-    if (!tools.length) throw new Told("The Nextra tools started but offered no tool.");
-    return { text: `${tools.length} tools answer: ${tools.join(", ")}`, tools };
-  } finally {
-    m.close();
-  }
-}
-function universal(what) {
-  const b = slash(facts.bridge), n = name();
-  switch (what) {
-    case "json":
-      return { text: JSON.stringify({ mcpServers: { [n]: { command: "node", args: [b] } } }, null, 2) };
-    case "command":
-      return { text: `node "${b}"` };
-    case "instructions":
-      return { text: `Use the ${facts.product} MCP server (${n}) to work on the file that is open in ${facts.host === "axisvm" ? "AxisVM" : "Rhino and Grasshopper"}. Start with memory {action:'list'}, then query. Query before you change something, check the result with query or view, and use undo when a change was wrong. Read the skill ${n} (SKILL.md) before the first change.` };
-    case "skill": {
-      const f = skillFile();
-      if (!f) throw new Told("The skill is not part of this installation.");
-      return { text: (0, import_node_fs2.readFileSync)(f, "utf8"), path: f };
-    }
-    case "plugin": {
-      if (!facts.pluginDir || !isDir(facts.pluginDir)) throw new Told("The plugin package is not part of this installation.");
-      return { path: facts.pluginDir };
-    }
-    default:
-      throw new Told("Unknown item.");
-  }
-}
+// packages/connect/service/runtimes.ts
+var import_node_crypto2 = require("node:crypto");
+var import_node_fs3 = require("node:fs");
+var import_node_path4 = require("node:path");
 
-// service/chat.ts
-var import_node_fs6 = require("node:fs");
-var import_node_os2 = require("node:os");
-var import_node_path7 = require("node:path");
-
-// service/acp.ts
-var import_node_fs4 = require("node:fs");
+// packages/connect/service/acp.ts
+var import_node_fs2 = require("node:fs");
 var import_node_crypto = require("node:crypto");
-var import_node_path5 = require("node:path");
-
-// service/native.ts
 var import_node_path3 = require("node:path");
+
+// packages/connect/service/native.ts
+var import_node_path2 = require("node:path");
 var Steers = class {
   q = [];
   on;
@@ -828,7 +467,7 @@ var Steers = class {
 function titleOf(name2, args) {
   const a = args?.arguments ?? args ?? {};
   const k = ["title", "description", "action", "scope", "fn", "name", "op", "what", "file_path", "path", "filter"].find((x) => typeof a[x] === "string" && a[x].trim());
-  const v = k ? k.endsWith("path") ? (0, import_node_path3.basename)(a[k].replace(/\\/g, "/")) : a[k].split("\n")[0] : "";
+  const v = k ? k.endsWith("path") ? (0, import_node_path2.basename)(a[k].replace(/\\/g, "/")) : a[k].split("\n")[0] : "";
   const t = name2.replace(/_+/g, " ").trim();
   return short(v ? `${t}: ${v}` : t, 80);
 }
@@ -1022,301 +661,23 @@ function problem(status, raw) {
   said = short(String(said).replace(/^litellm\.\w+:\s*/i, ""), 260);
   const t = `${status} ${said}`, quote = said ? ` "${said}"` : "";
   if (/\b401\b|\b403\b|invalid.{0,12}(api.?)?key|api.?key.{0,6}not.valid|authentication|unauthori/i.test(t)) return `The provider did not accept the API key. Check it under AI Connections.${quote}`;
-  if (/insufficient|credit|balance|billing|\b402\b/i.test(t)) return `The provider account has no credit left.${quote}`;
-  if (/\b429\b|rate.?limit|quota|overloaded/i.test(t)) return `The provider's limit is reached. Wait a little or pick another model.${quote}`;
+  if (/insufficient|credit|balance|\b402\b/i.test(t) || /insufficient_quota/.test(raw)) return `No credit left on your API account. Add credit on the provider's website, or choose another account under AI Connections.${quote}`;
+  if (/\b429\b|rate.?limit|quota|overloaded/i.test(t)) return `Too many requests: the provider's limit is reached. Wait a minute or pick another model. If it stays, check your plan on the provider's website.${quote}`;
+  if (/billing/i.test(t)) return `No credit left on your API account. Add credit on the provider's website, or choose another account under AI Connections.${quote}`;
   if (/\b404\b|not.?found|does not exist|unknown model|not a valid model/i.test(t)) return `The provider does not know this model. Pick another one.${quote}`;
   if (/context.?(length|window)|too long|maximum.{0,20}tokens/i.test(t)) return `This chat is too long for the model. Start a new chat.${quote}`;
   return `The provider reported a problem.${quote}`;
 }
 
-// service/runtimes.ts
-var import_node_fs3 = require("node:fs");
-var import_node_path4 = require("node:path");
-var PKG = {
-  claude: { pkg: "@anthropic-ai/claude-code", version: "2.1.330", min: "2.1.300" },
-  codex: { pkg: "@openai/codex", version: "0.179.0", min: "0.166.0" },
-  gemini: { pkg: "@google/gemini-cli", version: "0.74.1", min: "0.41.0" }
-};
-var CODEX_ACP = { pkg: "@agentclientprotocol/codex-acp", version: "2.17.0" };
-var NPM_BEFORE = "2026-12-22T16:00:00Z";
-var states2 = {};
-var models = /* @__PURE__ */ new Map();
-var FRESH = 36e5;
-var seeing = (s) => s.models.map((m) => ({ ...m, pictures: s.image }));
-function noteModels(id, s) {
-  if (s.models.length) models.set(id, { models: seeing(s), default: s.defaultModel, at: Date.now() });
-}
-var ownDir = () => (0, import_node_path4.join)(facts.dataDir || (0, import_node_path4.join)(HOME, ".nextra"), "runtimes");
-var saveFile = () => (0, import_node_path4.join)(facts.dataDir || (0, import_node_path4.join)(HOME, ".nextra"), "connect.json");
-var saved = () => {
-  try {
-    return JSON.parse((0, import_node_fs3.readFileSync)(saveFile(), "utf8"));
-  } catch {
-    return {};
-  }
-};
-function remember(id, on) {
-  const s = saved();
-  s.off = { ...s.off, [id]: !on };
-  s.checked = { ...s.checked, [id]: on };
-  (0, import_node_fs3.mkdirSync)((0, import_node_path4.dirname)(saveFile()), { recursive: true });
-  (0, import_node_fs3.writeFileSync)(saveFile(), JSON.stringify(s));
-}
-var older2 = (a, b) => {
-  const x = a.split(".").map(Number), y = b.split(".").map(Number);
-  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0);
-  return false;
-};
-var known = (id) => id in PKG;
-function claudePath() {
-  const p = which("claude");
-  if (!p) throw new Told("Claude Code is not installed yet. Connect it under AI Connections.");
-  return p;
-}
-function codexExe() {
-  const p = which("codex");
-  if (!p || /\.exe$/i.test(p) || !WIN) return p;
-  const l = launcher(p);
-  const script = l.args[0];
-  if (!script) return p;
-  const arch = process.arch === "arm64" ? ["win32-arm64", "aarch64"] : ["win32-x64", "x86_64"];
-  const tail = (0, import_node_path4.join)("@openai", `codex-${arch[0]}`, "vendor", `${arch[1]}-pc-windows-msvc`);
-  const root = (0, import_node_path4.dirname)((0, import_node_path4.dirname)(script));
-  for (const base of [(0, import_node_path4.join)(root, "node_modules"), (0, import_node_path4.dirname)((0, import_node_path4.dirname)(root))]) for (const sub of ["bin", "codex"]) {
-    const f = (0, import_node_path4.join)(base, tail, sub, "codex.exe");
-    if ((0, import_node_fs3.existsSync)(f)) return f;
-  }
-  return p;
-}
-var adapterMain = () => (0, import_node_path4.join)(ownDir(), "node_modules", ...CODEX_ACP.pkg.split("/"));
-function adapterScript() {
-  try {
-    const j = JSON.parse((0, import_node_fs3.readFileSync)((0, import_node_path4.join)(adapterMain(), "package.json"), "utf8"));
-    if (j.version !== CODEX_ACP.version) return void 0;
-    const b = typeof j.bin === "string" ? j.bin : j.bin?.["codex-acp"] ?? Object.values(j.bin ?? {})[0];
-    return b ? (0, import_node_path4.join)(adapterMain(), b) : void 0;
-  } catch {
-    return void 0;
-  }
-}
-function codexConfig(toml = readOr((0, import_node_path4.join)(process.env.CODEX_HOME || (0, import_node_path4.join)(HOME, ".codex"), "config.toml"))) {
-  const others = [...toml.matchAll(/^\s*\[mcp_servers\.(?:"([^"]+)"|([\w-]+))/gm)].map((m) => m[1] ?? m[2]);
-  const off = ["shell_tool", "unified_exec", "plugins", "remote_plugin", "apps", "browser_use", "browser_use_external", "in_app_browser", "computer_use", "image_generation", "hooks", "multi_agent", "goals", "skill_mcp_dependency_install"];
-  return { features: Object.fromEntries(off.map((f) => [f, false])), web_search: "disabled", forced_login_method: "chatgpt", model_provider: "openai", ...others.length ? { mcp_servers: Object.fromEntries([...new Set(others)].map((n) => [n, { enabled: false }])) } : {} };
-}
-var readOr = (p) => {
-  try {
-    return (0, import_node_fs3.readFileSync)(p, "utf8");
-  } catch {
-    return "";
-  }
-};
-function acpCommand(id, dir) {
-  if (id === "codex") {
-    const main = adapterScript(), exe = codexExe();
-    if (!main || !exe) throw new Told("Codex is not set up yet. Connect ChatGPT under AI Connections.");
-    return { name: "Codex", file: process.execPath, args: [main], env: accountEnv({ CODEX_PATH: exe, MODEL_PROVIDER: "openai", INITIAL_AGENT_MODE: "read-only", CODEX_CONFIG: JSON.stringify(codexConfig()) }) };
-  }
-  if (id === "gemini") {
-    const p = which("gemini");
-    if (!p) throw new Told("Gemini CLI is not installed yet. Connect Google under AI Connections.");
-    const l = launcher(p);
-    (0, import_node_fs3.mkdirSync)((0, import_node_path4.join)(dir, ".gemini"), { recursive: true });
-    (0, import_node_fs3.writeFileSync)((0, import_node_path4.join)(dir, ".gemini", "settings.json"), JSON.stringify({ security: { auth: { selectedType: "oauth-personal" } }, tools: { core: ["read_file"] } }));
-    return { name: "Gemini CLI", file: l.file, args: [...l.args, "--acp"], env: accountEnv() };
-  }
-  throw new Told(runtimeOf(id)?.blocked ?? "This account cannot be connected yet.");
-}
-function plain(id, e) {
-  if (e instanceof Told && !/stopped/.test(e.message)) return e;
-  const r = runtimeOf(id), raw = String(e?.message ?? e), said = ` "${short(raw, 220)}"`;
-  if (/IneligibleTier|no longer supported|Antigravity/i.test(raw)) return new Told(`Google no longer allows this account in Gemini CLI. Use a Gemini API key under Advanced.${said}`);
-  if (/log ?in|sign ?in|not logged|unauthori[sz]ed|\b401\b|authenticat|auth_required|credential|token.{0,12}expired|-32000/i.test(raw)) {
-    const s = states2[id];
-    if (s) {
-      s.signedIn = false;
-      s.connected = false;
-    }
-    return new Told(`${r.runtime} is not signed in any more. Press ${r.button} under AI Connections.${said}`);
-  }
-  if (/rate.?limit|quota|usage limit|\b429\b|limit reached|hit your/i.test(raw)) return new Told(`Your ${r.account} has reached its limit for now. Nextra does not switch to paid use by itself.${said}`);
-  return new Told(`${r.runtime} reported a problem.${said}`);
-}
-async function look2(id) {
-  const p = known(id) ? which(id) : void 0;
-  if (!p) return { installed: false, signedIn: null, connected: false };
-  const s = { installed: true, path: p, signedIn: null, connected: false };
-  const ver = run(p, ["--version"], { ms: 3e4 }).then((r) => {
-    s.version = /\d+\.\d+\.\d+/.exec(r.out + r.err)?.[0];
-  }, () => {
-  });
-  if (id === "claude") {
-    const r = await run(p, ["auth", "status"], { ms: 4e4 });
-    try {
-      const j = JSON.parse(r.out);
-      s.signedIn = !!j.loggedIn && j.authMethod === "claude.ai";
-      if (j.loggedIn && !s.signedIn) s.problem = "Claude Code is signed in with an API key, not with your Claude account.";
-      if (s.signedIn) s.account = j.subscriptionType ? `Claude ${j.subscriptionType}` : void 0;
-    } catch {
-      s.problem = r.timedOut ? "Claude Code did not answer. Check again." : `Claude Code did not say whether it is signed in. "${short(r.err || r.out, 160)}"`;
-    }
-  } else if (id === "codex") {
-    codexStamp = authStamp();
-    const r = await run(p, ["login", "status"], { ms: 4e4 });
-    const t = r.out + r.err;
-    s.signedIn = /logged in using chatgpt/i.test(t);
-    if (!s.signedIn && /logged in/i.test(t) && !/not logged in/i.test(t)) s.problem = "Codex is signed in with an API key, not with your ChatGPT account.";
-    if (r.timedOut) {
-      s.signedIn = null;
-      s.problem = "Codex did not answer. Check again.";
-    }
-  } else if (id === "gemini") {
-    if (!(0, import_node_fs3.existsSync)((0, import_node_path4.join)(HOME, ".gemini", "oauth_creds.json"))) s.signedIn = false;
-    else if (saved().checked?.gemini) s.signedIn = true;
-  }
-  await ver;
-  if (s.version && known(id) && older2(s.version, PKG[id].min)) {
-    s.problem = `This ${runtimeOf(id).runtime} (${s.version}) is too old. Update it, then check again.`;
-    return s;
-  }
-  const v = saved();
-  s.connected = s.signedIn === true && !v.off?.[id] && (id !== "codex" || !!adapterScript());
-  return s;
-}
-var reading2 = /* @__PURE__ */ new Map();
-function refresh(id) {
-  let r = reading2.get(id);
-  if (!r) {
-    r = look2(id).then((s) => {
-      states2[id] = s;
-    }, (e) => {
-      states2[id] = { installed: true, signedIn: null, connected: false, problem: short(String(e.message ?? e)) };
-    }).finally(() => {
-      reading2.delete(id);
-    });
-    reading2.set(id, r);
-  }
-  return r;
-}
-var authStamp = () => {
-  try {
-    return (0, import_node_fs3.statSync)((0, import_node_path4.join)(process.env.CODEX_HOME || (0, import_node_path4.join)(HOME, ".codex"), "auth.json")).mtimeMs;
-  } catch {
-    return 0;
-  }
-};
-var codexStamp = 0;
-async function needChatGPT() {
-  if (states2.codex?.signedIn !== true || authStamp() !== codexStamp) await refresh("codex");
-  if (states2.codex?.signedIn !== true) throw new Told(`${states2.codex?.problem ?? "Codex is not signed in with your ChatGPT account."} Nothing was sent. Press ${runtimeOf("codex").button} under AI Connections.`);
-}
-function runtimeStates(again) {
-  for (const r of RUNTIMES) if (!r.blocked && (again || !states2[r.id])) void refresh(r.id);
-  return Object.fromEntries(RUNTIMES.map((r) => [r.id, { ...states2[r.id] ?? { installed: false, signedIn: null, connected: false }, ...reading2.has(r.id) ? { checking: true } : {} }]));
-}
-async function npmInstall(spec, c, scripts) {
-  const nodeDir = (0, import_node_path4.dirname)(process.execPath);
-  const cli = [(0, import_node_path4.join)(nodeDir, "node_modules", "npm", "bin", "npm-cli.js"), (0, import_node_path4.join)(nodeDir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js")].find(import_node_fs3.existsSync);
-  if (!cli) throw new Told("npm was not found next to Node.js. Install Node.js again from nodejs.org.");
-  const dir = ownDir();
-  (0, import_node_fs3.mkdirSync)(dir, { recursive: true });
-  if (!(0, import_node_fs3.existsSync)((0, import_node_path4.join)(dir, "package.json"))) (0, import_node_fs3.writeFileSync)((0, import_node_path4.join)(dir, "package.json"), '{"private":true}');
-  c.detail("Downloading. The first time can take a few minutes.");
-  const r = await run(process.execPath, [cli, "install", "--no-audit", "--no-fund", "--save-exact", `--before=${NPM_BEFORE}`, ...scripts ? [] : ["--ignore-scripts", "--omit=optional"], spec], { cwd: dir, ms: 15 * 6e4, signal: c.signal });
-  if (r.code !== 0) throw new Told(`The download did not finish. Check the internet connection and try again. "${short(r.err.split("\n").find((l) => /npm (error|ERR)/i.test(l)) ?? r.err, 220)}"`);
-}
-function connectRuntime(id) {
-  const r = runtimeOf(id);
-  if (!r) throw new Told("Unknown account.");
-  if (r.blocked || !known(id)) throw new Told(r.blocked ?? "This account cannot be connected yet.");
-  const pin = PKG[id];
-  return startJob([
-    ["find", `Find ${r.runtime}`, async () => {
-      await refresh(id);
-      const s = states2[id];
-      return s.installed ? `found ${s.version ?? ""}`.trim() : "not installed yet";
-    }],
-    ["install", `Install ${r.runtime} if needed`, async (c) => {
-      const s = states2[id];
-      const did = [];
-      if (!s.installed) {
-        await npmInstall(`${pin.pkg}@${pin.version}`, c, true);
-        did.push("installed");
-      } else if (s.version && older2(s.version, pin.min)) throw new Told(s.problem ?? "Too old.");
-      if (id === "codex" && !adapterScript()) {
-        await npmInstall(`${CODEX_ACP.pkg}@${CODEX_ACP.version}`, c, false);
-        did.push("connection added");
-      }
-      if (did.length) await refresh(id);
-      return did.join(", ") || "already there";
-    }],
-    ["login", `Sign in to your ${r.account}`, async (c) => {
-      if (states2[id].signedIn) return "already signed in";
-      if (id === "gemini") return "checked in the next step";
-      c.detail("Finish the sign-in in your browser.");
-      const p = which(id);
-      if (!p) throw new Told(`${r.runtime} was installed but cannot be found.`);
-      const x = await run(p, id === "claude" ? ["auth", "login", "--claudeai"] : ["login"], { ms: 10 * 6e4, signal: c.signal, onLine: (l) => {
-        const u = /https:\/\/\S+/.exec(l)?.[0];
-        if (u) c.url(u);
-      } });
-      if (c.signal.aborted) return;
-      await refresh(id);
-      if (!states2[id].signedIn) throw new Told(x.timedOut ? "The sign-in was not finished within 10 minutes. Try again." : states2[id].problem ?? `The sign-in was not finished. Try again. "${short(x.err || x.out, 200)}"`);
-      return "signed in";
-    }],
-    ["verify", "Check the connection and the Nextra tools", async (c) => {
-      if (id === "gemini") c.detail("A sign-in page may open in your browser.");
-      const m = await probe(id, c.signal);
-      remember(id, true);
-      const s = states2[id];
-      s.signedIn = true;
-      s.connected = true;
-      s.problem = void 0;
-      return m.models.length ? `${m.models.length} models available` : "works";
-    }]
-  ]);
-}
-async function probe(id, signal, servers = facts.servers) {
-  const dir = tempDir("nextra-probe-");
-  try {
-    const s = await AcpSession.open(id, dir, servers, signal);
-    const m = { models: seeing(s), default: s.defaultModel };
-    noteModels(id, s);
-    s.close();
-    return m;
-  } catch (e) {
-    const s = states2[id];
-    if (s) {
-      s.connected = false;
-      s.problem = e.message;
-    }
-    throw e;
-  } finally {
-    void dropDir(dir);
-  }
-}
-async function runtimeModels(id) {
-  const m = models.get(id);
-  if (m && Date.now() - m.at < FRESH) return { models: m.models, default: m.default };
-  return probe(id, void 0, m ? [] : facts.servers);
-}
-function disconnectRuntime(id) {
-  remember(id, false);
-  const s = states2[id];
-  if (s) s.connected = false;
-  models.delete(id);
-}
-
-// service/acp.ts
+// packages/connect/service/acp.ts
 var nodeCommand = (s) => /^node(\.exe)?$/i.test(s.command) ? process.execPath : s.command;
 var imageOf = (u) => {
   const m = /^data:(image\/[\w+.-]+);base64,([\s\S]+)$/.exec(u);
   return m ? { mimeType: m[1], data: m[2] } : void 0;
 };
 var inside = (dir, p) => {
-  const r = (0, import_node_path5.relative)((0, import_node_path5.resolve)(dir), (0, import_node_path5.resolve)(dir, p));
-  return r !== "" && !r.startsWith("..") && !(0, import_node_path5.isAbsolute)(r);
+  const r = (0, import_node_path3.relative)((0, import_node_path3.resolve)(dir), (0, import_node_path3.resolve)(dir, p));
+  return r !== "" && !r.startsWith("..") && !(0, import_node_path3.isAbsolute)(r);
 };
 var STEER_NOTE = "The person said this while you were working. It changes what you are doing from here on; work already done stays unless these words say otherwise:";
 var steerLimits = { quietMs: 6e4 };
@@ -1371,6 +732,7 @@ var AcpChat = class {
       const s = await this.rpc.call("session/new", { cwd: this.dir, mcpServers: this.servers.map((x) => ({ name: x.name, command: nodeCommand(x), args: x.args, env: Object.entries(x.env ?? {}).map(([name2, value]) => ({ name: name2, value })) })) }, 12e4);
       this.id = s.sessionId;
       this.options(s.configOptions);
+      if (this.rt === "mistral") await this.rpc.call("session/set_mode", { sessionId: this.id, modeId: "ask" }, 3e4);
       if (!this.models.length && s.models) {
         this.models = (s.models.availableModels ?? []).map((m) => ({ id: m.modelId, name: m.name ?? m.modelId, note: m.description }));
         this.model = this.defaultModel = s.models.currentModelId;
@@ -1430,8 +792,8 @@ var AcpChat = class {
       return { outcome: o ? { outcome: "selected", optionId: o.optionId } : { outcome: "cancelled" } };
     }
     if (method === "fs/read_text_file") {
-      if (!inside(this.dir, p.path) || (0, import_node_fs4.statSync)(p.path).size > 8e6) throw Object.assign(new Error("only files attached to this chat can be read"), { code: -32602 });
-      const ls = (0, import_node_fs4.readFileSync)(p.path, "utf8").split("\n");
+      if (!inside(this.dir, p.path) || (0, import_node_fs2.statSync)(p.path).size > 8e6) throw Object.assign(new Error("only files attached to this chat can be read"), { code: -32602 });
+      const ls = (0, import_node_fs2.readFileSync)(p.path, "utf8").split("\n");
       const from = Math.max(0, (p.line ?? 1) - 1);
       return { content: ls.slice(from, p.limit ? from + p.limit : void 0).join("\n") };
     }
@@ -1462,6 +824,10 @@ var AcpChat = class {
       case "tool_call":
       case "tool_call_update": {
         if (typeof u.rawInput?.server === "string") this.mcpServer.set(u.toolCallId, u.rawInput.server);
+        if (this.rt === "mistral") {
+          const s = vibeServer(u._meta?.tool_name, this.servers.map((x) => x.name));
+          if (s) this.mcpServer.set(u.toolCallId, s);
+        }
         const title = u.title ?? this.tools.get(u.toolCallId) ?? "tool";
         this.begin(u.toolCallId, title, u.rawInput);
         if (u.status === "completed" || u.status === "failed") {
@@ -1611,6 +977,7 @@ ${next2.map((s) => s.text).join("\n")}`, next2.flatMap((s) => s.images));
   }
 };
 var toolName = (title) => title.replace(/^(Tool:\s*)?/, "").replace(/\s*\([^()]*MCP Server\)\s*$/, "").split(/[/.(:\s]|__/).filter(Boolean).pop() ?? title;
+var vibeServer = (tool, servers) => servers.find((s) => String(tool ?? "").startsWith(`mcp_${s.replace(/[^A-Za-z0-9]/g, "_")}.`));
 function isMcpCall(t, title, servers) {
   if (["edit", "delete", "move", "execute", "fetch"].includes(t.kind) && !t.rawInput?.server) return false;
   if (typeof t.rawInput?.server === "string") return servers.includes(t.rawInput.server);
@@ -1634,11 +1001,11 @@ var ClaudeChat = class {
   async open(signal) {
     if (signal?.aborted) throw new Told("Stopped.");
     const p = claudePath();
-    (0, import_node_fs4.mkdirSync)((0, import_node_path5.join)(this.dir, "attached"), { recursive: true });
+    (0, import_node_fs2.mkdirSync)((0, import_node_path3.join)(this.dir, "attached"), { recursive: true });
     const cfg = { mcpServers: Object.fromEntries(this.servers.map((s) => [s.name, { command: nodeCommand(s), args: s.args, env: s.env ?? {} }])) };
     const l = launcher(p);
-    const mcp = (0, import_node_path5.join)(this.dir, "mcp.json");
-    (0, import_node_fs4.writeFileSync)(mcp, JSON.stringify(cfg), { mode: 384 });
+    const mcp = (0, import_node_path3.join)(this.dir, "mcp.json");
+    (0, import_node_fs2.writeFileSync)(mcp, JSON.stringify(cfg), { mode: 384 });
     const args = [
       ...l.args,
       "-p",
@@ -1680,7 +1047,7 @@ var ClaudeChat = class {
     } finally {
       signal?.removeEventListener("abort", stop);
       try {
-        (0, import_node_fs4.rmSync)(mcp, { force: true });
+        (0, import_node_fs2.rmSync)(mcp, { force: true });
       } catch {
         this.rpc.kill();
         throw new Told("A settings file of this chat could not be removed, so Claude Code was not used. Send the question again.");
@@ -1889,8 +1256,843 @@ var AcpSession = {
   open: (rt, dir, servers, signal) => rt === "claude" ? new ClaudeChat(dir, servers).open(signal) : new AcpChat(rt, dir, servers).open(signal)
 };
 
-// service/litellm.ts
-var import_node_crypto2 = require("node:crypto");
+// packages/connect/service/runtimes.ts
+var PKG = {
+  claude: { pkg: "@anthropic-ai/claude-code", version: "2.1.330", min: "2.1.300" },
+  codex: { pkg: "@openai/codex", version: "0.179.0", min: "0.166.0" }
+};
+var CODEX_ACP = { pkg: "@agentclientprotocol/codex-acp", version: "2.17.0" };
+var NPM_BEFORE = "2026-12-22T16:00:00Z";
+var VIBE_VERSION = "3.2.9";
+var VIBE_BUILDS = {
+  "win32-x64": ["vibe-acp-windows-x86_64-3.2.9.zip", "8ff71c1d1ba7a7eb688c1af46d179a942d75c54c30400b2e55933de0f28058d3"],
+  "win32-arm64": ["vibe-acp-windows-aarch64-3.2.9.zip", "14feaf6815906fa92147227cd0428cb949c537d204c4a875a933e6c38fa52e0a"],
+  "darwin-arm64": ["vibe-acp-darwin-aarch64-3.2.9.tar.gz", "320c50fbe4125096c4ae93344ade941997eddc25444cc6e7ebacb407c2ce76cc"],
+  "darwin-x64": ["vibe-acp-darwin-x86_64-3.2.9.tar.gz", "36c3d4155ed339ab6ca89a9865e054cadbf563d172f2fa9720925610f314c96a"]
+};
+var VIBE_OFF = ["bash", "experimental_bash", "git_bash", "windows_shell", "read_file", "write_file", "edit", "grep", "web_fetch", "web_search", "skill", "task", "todo", "ask_user_question"];
+var states = {};
+var models = /* @__PURE__ */ new Map();
+var FRESH = 36e5;
+var seeing = (s) => s.models.map((m) => ({ ...m, pictures: s.image }));
+function noteModels(id, s) {
+  if (s.models.length) models.set(id, { models: seeing(s), default: s.defaultModel, at: Date.now() });
+}
+var ownDir = () => (0, import_node_path4.join)(facts.dataDir || (0, import_node_path4.join)(HOME, ".nextra"), "runtimes");
+var saveFile = () => (0, import_node_path4.join)(facts.dataDir || (0, import_node_path4.join)(HOME, ".nextra"), "connect.json");
+var saved = () => {
+  try {
+    return JSON.parse((0, import_node_fs3.readFileSync)(saveFile(), "utf8"));
+  } catch {
+    return {};
+  }
+};
+function remember(id, on) {
+  const s = saved();
+  s.off = { ...s.off, [id]: !on };
+  s.checked = { ...s.checked, [id]: on };
+  (0, import_node_fs3.mkdirSync)((0, import_node_path4.dirname)(saveFile()), { recursive: true });
+  (0, import_node_fs3.writeFileSync)(saveFile(), JSON.stringify(s));
+}
+var older = (a, b) => {
+  const x = a.split(".").map(Number), y = b.split(".").map(Number);
+  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) < (y[i] ?? 0);
+  return false;
+};
+var known = (id) => id in PKG;
+function claudePath() {
+  const p = which("claude");
+  if (!p) throw new Told("Claude Code is not installed yet. Connect it under AI Connections.");
+  return p;
+}
+function codexExe() {
+  const p = which("codex");
+  if (!p || /\.exe$/i.test(p) || !WIN) return p;
+  const l = launcher(p);
+  const script = l.args[0];
+  if (!script) return p;
+  const arch = process.arch === "arm64" ? ["win32-arm64", "aarch64"] : ["win32-x64", "x86_64"];
+  const tail = (0, import_node_path4.join)("@openai", `codex-${arch[0]}`, "vendor", `${arch[1]}-pc-windows-msvc`);
+  const root = (0, import_node_path4.dirname)((0, import_node_path4.dirname)(script));
+  for (const base of [(0, import_node_path4.join)(root, "node_modules"), (0, import_node_path4.dirname)((0, import_node_path4.dirname)(root))]) for (const sub of ["bin", "codex"]) {
+    const f = (0, import_node_path4.join)(base, tail, sub, "codex.exe");
+    if ((0, import_node_fs3.existsSync)(f)) return f;
+  }
+  return p;
+}
+var adapterMain = () => (0, import_node_path4.join)(ownDir(), "node_modules", ...CODEX_ACP.pkg.split("/"));
+function adapterScript() {
+  try {
+    const j = JSON.parse((0, import_node_fs3.readFileSync)((0, import_node_path4.join)(adapterMain(), "package.json"), "utf8"));
+    if (j.version !== CODEX_ACP.version) return void 0;
+    const b = typeof j.bin === "string" ? j.bin : j.bin?.["codex-acp"] ?? Object.values(j.bin ?? {})[0];
+    return b ? (0, import_node_path4.join)(adapterMain(), b) : void 0;
+  } catch {
+    return void 0;
+  }
+}
+function codexConfig(toml = readOr((0, import_node_path4.join)(process.env.CODEX_HOME || (0, import_node_path4.join)(HOME, ".codex"), "config.toml"))) {
+  const others = [...toml.matchAll(/^\s*\[mcp_servers\.(?:"([^"]+)"|([\w-]+))/gm)].map((m) => m[1] ?? m[2]);
+  const off = ["shell_tool", "unified_exec", "plugins", "remote_plugin", "apps", "browser_use", "browser_use_external", "in_app_browser", "computer_use", "image_generation", "hooks", "multi_agent", "goals", "skill_mcp_dependency_install"];
+  return { features: Object.fromEntries(off.map((f) => [f, false])), web_search: "disabled", forced_login_method: "chatgpt", model_provider: "openai", ...others.length ? { mcp_servers: Object.fromEntries([...new Set(others)].map((n) => [n, { enabled: false }])) } : {} };
+}
+var readOr = (p) => {
+  try {
+    return (0, import_node_fs3.readFileSync)(p, "utf8");
+  } catch {
+    return "";
+  }
+};
+var vibeDir = () => (0, import_node_path4.join)(ownDir(), `vibe-${VIBE_VERSION}`);
+function vibeExe() {
+  const p = (0, import_node_path4.join)(vibeDir(), WIN ? "vibe-acp.exe" : "vibe-acp");
+  return (0, import_node_fs3.existsSync)(p) ? p : void 0;
+}
+function vibeEnv() {
+  const home2 = (0, import_node_path4.join)((0, import_node_path4.dirname)(saveFile()), "vibe");
+  (0, import_node_fs3.mkdirSync)(home2, { recursive: true });
+  return accountEnv({ VIBE_HOME: home2, VIBE_DISABLED_TOOLS: JSON.stringify(VIBE_OFF), VIBE_ENABLE_CONNECTORS: "false", VIBE_ENABLE_TELEMETRY: "false", VIBE_ENABLE_UPDATE_CHECKS: "false" });
+}
+async function vibeInstall(c) {
+  const build = VIBE_BUILDS[`${process.platform}-${process.arch}`];
+  if (!build) throw new Told("Mistral has no Vibe program for this computer.");
+  const [file, sha] = build, next2 = (0, import_node_path4.join)(ownDir(), "vibe-new"), archive = (0, import_node_path4.join)(next2, file);
+  (0, import_node_fs3.rmSync)(next2, { recursive: true, force: true });
+  (0, import_node_fs3.mkdirSync)(next2, { recursive: true });
+  c.detail("Downloading about 110 MB from Mistral. This can take a few minutes.");
+  let data;
+  try {
+    const r = await fetch(`https://github.com/mistralai/mistral-vibe/releases/download/v${VIBE_VERSION}/${file}`, { signal: c.signal });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    data = Buffer.from(await r.arrayBuffer());
+  } catch (e) {
+    throw new Told(`The download did not finish. Check the internet connection and try again. "${short(e.message, 160)}"`);
+  }
+  if ((0, import_node_crypto2.createHash)("sha256").update(data).digest("hex") !== sha) throw new Told("The download is not the file Mistral published, so it was not installed. Try again.");
+  (0, import_node_fs3.writeFileSync)(archive, data);
+  const tar = WIN ? (0, import_node_path4.join)(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe") : "/usr/bin/tar";
+  const x = await run(tar, ["-xf", archive, "-C", next2], { ms: 10 * 6e4, signal: c.signal });
+  if (x.code !== 0 || !(0, import_node_fs3.existsSync)((0, import_node_path4.join)(next2, WIN ? "vibe-acp.exe" : "vibe-acp"))) throw new Told(`Mistral Vibe could not be unpacked. "${short(x.err || x.out, 200)}"`);
+  (0, import_node_fs3.rmSync)(archive, { force: true });
+  (0, import_node_fs3.rmSync)(vibeDir(), { recursive: true, force: true });
+  (0, import_node_fs3.renameSync)(next2, vibeDir());
+}
+async function vibeLogin(c) {
+  const dir = (0, import_node_path4.dirname)(saveFile()), rpc = new Rpc("Mistral Vibe", vibeExe(), [], vibeEnv(), dir);
+  const stop = () => rpc.kill();
+  c.signal.addEventListener("abort", stop, { once: true });
+  rpc.onNotify = (_m, p) => {
+    const u = /https:\/\/[^\s"]+/.exec(JSON.stringify(p))?.[0];
+    if (u) c.url(u);
+  };
+  try {
+    await rpc.call("initialize", { protocolVersion: 1, clientInfo: { name: "nextra", title: "Nextra", version: "1" }, clientCapabilities: {} }, 6e4);
+    await rpc.call("authenticate", { methodId: "browser-auth" }, 10 * 6e4);
+  } catch (e) {
+    if (!c.signal.aborted) throw new Told(`The sign-in was not finished. Try again. "${short(e.message, 200)}"`);
+  } finally {
+    c.signal.removeEventListener("abort", stop);
+    rpc.kill();
+  }
+}
+async function lookVibe() {
+  const p = vibeExe();
+  if (!p) return { installed: false, signedIn: null, connected: false };
+  const s = { installed: true, path: p, version: VIBE_VERSION, signedIn: null, connected: false };
+  const dir = tempDir("nextra-probe-");
+  try {
+    const x = await AcpSession.open("mistral", dir, []);
+    noteModels("mistral", x);
+    x.close();
+    s.signedIn = true;
+  } catch (e) {
+    const m = e.message;
+    if (/not signed in/i.test(m)) s.signedIn = false;
+    else s.problem = m;
+  } finally {
+    void dropDir(dir);
+  }
+  s.connected = s.signedIn === true && !saved().off?.mistral;
+  return s;
+}
+function acpCommand(id, dir) {
+  if (id === "codex") {
+    const main = adapterScript(), exe = codexExe();
+    if (!main || !exe) throw new Told("Codex is not set up yet. Connect ChatGPT under AI Connections.");
+    return { name: "Codex", file: process.execPath, args: [main], env: accountEnv({ CODEX_PATH: exe, MODEL_PROVIDER: "openai", INITIAL_AGENT_MODE: "read-only", CODEX_CONFIG: JSON.stringify(codexConfig()) }) };
+  }
+  if (id === "mistral") {
+    const exe = vibeExe();
+    if (!exe) throw new Told("Mistral Vibe is not set up yet. Connect Mistral under AI Connections.");
+    return { name: "Mistral Vibe", file: exe, args: [], env: vibeEnv() };
+  }
+  throw new Told(runtimeOf(id)?.blocked ?? "This account cannot be connected yet.");
+}
+function plain(id, e) {
+  if (e instanceof Told && !/stopped/.test(e.message)) return e;
+  const r = runtimeOf(id), raw = String(e?.message ?? e), said = ` "${short(raw, 220)}"`;
+  if (/log ?in|sign ?in|not logged|unauthori[sz]ed|\b401\b|authenticat|auth_required|credential|token.{0,12}expired|-32000/i.test(raw)) {
+    const s = states[id];
+    if (s) {
+      s.signedIn = false;
+      s.connected = false;
+    }
+    return new Told(`${r.runtime} is not signed in any more. Press ${r.button} under AI Connections.${said}`);
+  }
+  if (/rate.?limit|quota|usage limit|\b429\b|limit reached|hit your/i.test(raw)) return new Told(`Your ${r.account} has reached its limit for now. Nextra does not switch to paid use by itself.${said}`);
+  return new Told(`${r.runtime} reported a problem.${said}`);
+}
+async function look(id) {
+  if (id === "mistral") return lookVibe();
+  const p = known(id) ? which(id) : void 0;
+  if (!p) return { installed: false, signedIn: null, connected: false };
+  const s = { installed: true, path: p, signedIn: null, connected: false };
+  const ver = run(p, ["--version"], { ms: 3e4 }).then((r) => {
+    s.version = /\d+\.\d+\.\d+/.exec(r.out + r.err)?.[0];
+  }, () => {
+  });
+  if (id === "claude") {
+    const r = await run(p, ["auth", "status"], { ms: 4e4 });
+    try {
+      const j = JSON.parse(r.out);
+      s.signedIn = !!j.loggedIn && j.authMethod === "claude.ai";
+      if (j.loggedIn && !s.signedIn) s.problem = "Claude Code is signed in with an API key, not with your Claude account.";
+      if (s.signedIn) s.account = j.subscriptionType ? `Claude ${j.subscriptionType}` : void 0;
+    } catch {
+      s.problem = r.timedOut ? "Claude Code did not answer. Check again." : `Claude Code did not say whether it is signed in. "${short(r.err || r.out, 160)}"`;
+    }
+  } else if (id === "codex") {
+    codexStamp = authStamp();
+    const r = await run(p, ["login", "status"], { ms: 4e4 });
+    const t = r.out + r.err;
+    s.signedIn = /logged in using chatgpt/i.test(t);
+    if (!s.signedIn && /logged in/i.test(t) && !/not logged in/i.test(t)) s.problem = "Codex is signed in with an API key, not with your ChatGPT account.";
+    if (r.timedOut) {
+      s.signedIn = null;
+      s.problem = "Codex did not answer. Check again.";
+    }
+  }
+  await ver;
+  if (s.version && known(id) && older(s.version, PKG[id].min)) {
+    s.problem = `This ${runtimeOf(id).runtime} (${s.version}) is too old. Update it, then check again.`;
+    return s;
+  }
+  const v = saved();
+  s.connected = s.signedIn === true && !v.off?.[id] && (id !== "codex" || !!adapterScript());
+  return s;
+}
+var reading = /* @__PURE__ */ new Map();
+function refresh(id) {
+  let r = reading.get(id);
+  if (!r) {
+    r = look(id).then((s) => {
+      states[id] = s;
+    }, (e) => {
+      states[id] = { installed: true, signedIn: null, connected: false, problem: short(String(e.message ?? e)) };
+    }).finally(() => {
+      reading.delete(id);
+    });
+    reading.set(id, r);
+  }
+  return r;
+}
+var authStamp = () => {
+  try {
+    return (0, import_node_fs3.statSync)((0, import_node_path4.join)(process.env.CODEX_HOME || (0, import_node_path4.join)(HOME, ".codex"), "auth.json")).mtimeMs;
+  } catch {
+    return 0;
+  }
+};
+var codexStamp = 0;
+async function needChatGPT() {
+  if (states.codex?.signedIn !== true || authStamp() !== codexStamp) await refresh("codex");
+  if (states.codex?.signedIn !== true) throw new Told(`${states.codex?.problem ?? "Codex is not signed in with your ChatGPT account."} Nothing was sent. Press ${runtimeOf("codex").button} under AI Connections.`);
+}
+function runtimeStates(again) {
+  for (const r of RUNTIMES) if (!r.blocked && (again || !states[r.id])) void refresh(r.id);
+  return Object.fromEntries(RUNTIMES.map((r) => [r.id, { ...states[r.id] ?? { installed: false, signedIn: null, connected: false }, ...reading.has(r.id) ? { checking: true } : {} }]));
+}
+function codexMissing() {
+  const p = which("codex"), modules = (0, import_node_path4.join)(ownDir(), "node_modules");
+  return !p || p.startsWith(modules) && !(0, import_node_fs3.existsSync)((0, import_node_path4.join)(modules, "@openai", `codex-${process.platform}-${process.arch}`));
+}
+async function npmInstall(spec, c, scripts) {
+  const nodeDir = (0, import_node_path4.dirname)(process.execPath);
+  const cli = [(0, import_node_path4.join)(nodeDir, "node_modules", "npm", "bin", "npm-cli.js"), (0, import_node_path4.join)(nodeDir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js")].find(import_node_fs3.existsSync);
+  if (!cli) throw new Told("npm was not found next to Node.js. Install Node.js again from nodejs.org.");
+  const dir = ownDir();
+  (0, import_node_fs3.mkdirSync)(dir, { recursive: true });
+  if (!(0, import_node_fs3.existsSync)((0, import_node_path4.join)(dir, "package.json"))) (0, import_node_fs3.writeFileSync)((0, import_node_path4.join)(dir, "package.json"), '{"private":true}');
+  c.detail("Downloading. The first time can take a few minutes.");
+  const holds = [PKG.codex.pkg, PKG.claude.pkg].some((p) => (0, import_node_fs3.existsSync)((0, import_node_path4.join)(dir, "node_modules", p)));
+  const r = await run(process.execPath, [cli, "install", "--no-audit", "--no-fund", "--save-exact", `--before=${NPM_BEFORE}`, ...scripts ? [] : ["--ignore-scripts", ...holds ? [] : ["--omit=optional"]], spec], { cwd: dir, ms: 15 * 6e4, signal: c.signal });
+  if (r.code !== 0) throw new Told(`The download did not finish. Check the internet connection and try again. "${short(r.err.split("\n").find((l) => /npm (error|ERR)/i.test(l)) ?? r.err, 220)}"`);
+}
+var installCodex = (c) => npmInstall(`${PKG.codex.pkg}@${PKG.codex.version}`, c, true);
+function connectRuntime(id) {
+  const r = runtimeOf(id);
+  if (!r) throw new Told("Unknown account.");
+  if (r.blocked || !known(id) && id !== "mistral") throw new Told(r.blocked ?? "This account cannot be connected yet.");
+  const pin = known(id) ? PKG[id] : void 0;
+  return startJob([
+    ["find", `Find ${r.runtime}`, async () => {
+      await refresh(id);
+      const s = states[id];
+      return s.installed ? `found ${s.version ?? ""}`.trim() : "not installed yet";
+    }],
+    ["install", `Install ${r.runtime} if needed`, async (c) => {
+      const s = states[id];
+      const did = [];
+      if (!pin) {
+        if (!s.installed) {
+          await vibeInstall(c);
+          did.push("installed");
+          await refresh(id);
+        }
+        return did.join(", ") || "already there";
+      }
+      if (!s.installed || id === "codex" && codexMissing()) {
+        await npmInstall(`${pin.pkg}@${pin.version}`, c, true);
+        did.push("installed");
+      } else if (s.version && older(s.version, pin.min)) throw new Told(s.problem ?? "Too old.");
+      if (id === "codex" && !adapterScript()) {
+        await npmInstall(`${CODEX_ACP.pkg}@${CODEX_ACP.version}`, c, false);
+        did.push("connection added");
+      }
+      if (did.length) await refresh(id);
+      return did.join(", ") || "already there";
+    }],
+    ["login", `Sign in to your ${r.account}`, async (c) => {
+      if (states[id].signedIn) return "already signed in";
+      c.detail("Finish the sign-in in your browser.");
+      if (id === "mistral") {
+        await vibeLogin(c);
+        if (c.signal.aborted) return;
+        await refresh(id);
+        if (!states[id].signedIn) throw new Told(states[id].problem ?? "The sign-in was not finished. Try again.");
+        return "signed in";
+      }
+      const p = which(id);
+      if (!p) throw new Told(`${r.runtime} was installed but cannot be found.`);
+      const x = await run(p, id === "claude" ? ["auth", "login", "--claudeai"] : ["login"], { ms: 10 * 6e4, signal: c.signal, onLine: (l) => {
+        const u = /https:\/\/\S+/.exec(l)?.[0];
+        if (u) c.url(u);
+      } });
+      if (c.signal.aborted) return;
+      await refresh(id);
+      if (!states[id].signedIn) throw new Told(x.timedOut ? "The sign-in was not finished within 10 minutes. Try again." : states[id].problem ?? `The sign-in was not finished. Try again. "${short(x.err || x.out, 200)}"`);
+      return "signed in";
+    }],
+    ["verify", "Check the connection and the Nextra tools", async (c) => {
+      const m = await probe(id, c.signal);
+      remember(id, true);
+      const s = states[id];
+      s.signedIn = true;
+      s.connected = true;
+      s.problem = void 0;
+      return m.models.length ? `${m.models.length} models available` : "works";
+    }]
+  ]);
+}
+async function probe(id, signal, servers = facts.servers) {
+  const dir = tempDir("nextra-probe-");
+  try {
+    const s = await AcpSession.open(id, dir, servers, signal);
+    const m = { models: seeing(s), default: s.defaultModel };
+    noteModels(id, s);
+    s.close();
+    return m;
+  } catch (e) {
+    const s = states[id];
+    if (s) {
+      s.connected = false;
+      s.problem = e.message;
+    }
+    throw e;
+  } finally {
+    void dropDir(dir);
+  }
+}
+async function runtimeModels(id) {
+  const m = models.get(id);
+  if (m && Date.now() - m.at < FRESH) return { models: m.models, default: m.default };
+  return probe(id, void 0, m ? [] : facts.servers);
+}
+function disconnectRuntime(id) {
+  remember(id, false);
+  const s = states[id];
+  if (s) s.connected = false;
+  models.delete(id);
+}
+
+// packages/connect/service/apps.ts
+var states2 = {};
+var reading2 = /* @__PURE__ */ new Set();
+var name = () => facts.servers[0]?.name ?? "nextra";
+var repo = () => `nextra-studio/${name()}`;
+var isDir = (p) => {
+  try {
+    return (0, import_node_fs4.statSync)(p).isDirectory();
+  } catch {
+    return false;
+  }
+};
+function skillsRoot() {
+  const d = facts.pluginDir;
+  if (!d) return void 0;
+  if (isDir((0, import_node_path5.join)(d, "skills"))) return (0, import_node_path5.join)(d, "skills");
+  return (0, import_node_fs4.existsSync)((0, import_node_path5.join)(d, name(), "SKILL.md")) || (0, import_node_fs4.existsSync)((0, import_node_path5.join)(d, "SKILL.md")) ? d : void 0;
+}
+function skills() {
+  const r = skillsRoot();
+  if (!r) return [];
+  const many = (0, import_node_fs4.readdirSync)(r).filter((n) => (0, import_node_fs4.existsSync)((0, import_node_path5.join)(r, n, "SKILL.md"))).map((n) => [n, (0, import_node_path5.join)(r, n)]);
+  return many.length || !(0, import_node_fs4.existsSync)((0, import_node_path5.join)(r, "SKILL.md")) ? many : [[name(), r]];
+}
+var skillFile = () => {
+  const r = skillsRoot();
+  const p = [r && (0, import_node_path5.join)(r, name(), "SKILL.md"), facts.pluginDir && (0, import_node_path5.join)(facts.pluginDir, "SKILL.md")].find((x) => x && (0, import_node_fs4.existsSync)(x));
+  return p || void 0;
+};
+var VIBE = () => process.env.VIBE_HOME || (0, import_node_path5.join)(HOME, ".vibe");
+var slash = (p) => p.replace(/\\/g, "/");
+var GOOGLE = () => (0, import_node_path5.join)(HOME, ".gemini", "config");
+function antigravity() {
+  const local = process.env.LOCALAPPDATA || (0, import_node_path5.join)(HOME, "AppData", "Local");
+  const apps = ["Antigravity.app", "Antigravity IDE.app"].flatMap((a) => [(0, import_node_path5.join)("/Applications", a), (0, import_node_path5.join)(HOME, "Applications", a)]);
+  return !!which("agy") || [(0, import_node_path5.join)(local, "agy", "bin", "agy.exe"), (0, import_node_path5.join)(local, "Programs", "antigravity"), (0, import_node_path5.join)(local, "Programs", "Antigravity IDE"), ...process.platform === "darwin" ? apps : []].some((p) => (0, import_node_fs4.existsSync)(p));
+}
+var googleFile = () => (0, import_node_path5.join)(GOOGLE(), "mcp_config.json");
+var googleConfig = () => serverList(googleFile(), "Antigravity");
+function serverList(f, app) {
+  const text = (0, import_node_fs4.existsSync)(f) ? (0, import_node_fs4.readFileSync)(f, "utf8").replace(/^\uFEFF/, "").trim() : "";
+  let j;
+  try {
+    j = text ? JSON.parse(text) : {};
+  } catch {
+    j = null;
+  }
+  if (!j || typeof j !== "object" || Array.isArray(j) || j.mcpServers !== void 0 && (typeof j.mcpServers !== "object" || !j.mcpServers || Array.isArray(j.mcpServers)))
+    throw new Told(`${app}'s connector file could not be read, so it was not changed. Repair ${f}, then press Connect again.`);
+  return j;
+}
+var writeGoogle = () => writeServer(googleFile(), "Antigravity");
+function writeServer(f, app) {
+  const j = serverList(f, app), { disabled: _, ...old } = j.mcpServers?.[name()] ?? {};
+  (0, import_node_fs4.mkdirSync)((0, import_node_path5.dirname)(f), { recursive: true });
+  if ((0, import_node_fs4.existsSync)(f) && !(0, import_node_fs4.existsSync)(`${f}.before-nextra`)) (0, import_node_fs4.copyFileSync)(f, `${f}.before-nextra`);
+  (0, import_node_fs4.writeFileSync)(f, JSON.stringify({ ...j, mcpServers: { ...j.mcpServers, [name()]: { ...old, command: process.platform === "darwin" && which("node") || "node", args: [slash(facts.bridge)] } } }, null, 2) + "\n");
+}
+function claudeDesktopFile() {
+  if (process.platform === "darwin") {
+    const d = (0, import_node_path5.join)(HOME, "Library", "Application Support", "Claude");
+    return isDir(d) ? (0, import_node_path5.join)(d, "claude_desktop_config.json") : void 0;
+  }
+  const roaming = (0, import_node_path5.join)(process.env.APPDATA || (0, import_node_path5.join)(HOME, "AppData", "Roaming"), "Claude");
+  const store = (0, import_node_path5.join)(process.env.LOCALAPPDATA || (0, import_node_path5.join)(HOME, "AppData", "Local"), "Packages");
+  try {
+    for (const n of (0, import_node_fs4.readdirSync)(store)) {
+      const f = (0, import_node_path5.join)(store, n, "LocalCache", "Roaming", "Claude", "claude_desktop_config.json");
+      if (n.startsWith("Claude_") && (0, import_node_fs4.existsSync)(f)) return f;
+    }
+  } catch {
+  }
+  return isDir(roaming) ? (0, import_node_path5.join)(roaming, "claude_desktop_config.json") : void 0;
+}
+var desktopEntry = () => {
+  const f = claudeDesktopFile();
+  try {
+    return f ? serverList(f, "Claude").mcpServers?.[name()] : void 0;
+  } catch {
+    return void 0;
+  }
+};
+function codexHas(toml, n, cached) {
+  for (const part of toml.split(/^(?=\s*\[)/m)) {
+    const m = /^\s*\[plugins\."([^"@]+)@([^"]+)"\]/.exec(part);
+    if (m && m[1] === n && !/^\s*enabled\s*=\s*false/m.test(part) && cached(m[2])) return true;
+  }
+  return false;
+}
+function chatgptDesktop() {
+  if (process.platform === "darwin") return ["ChatGPT.app", "Codex.app"].some((a) => (0, import_node_fs4.existsSync)((0, import_node_path5.join)("/Applications", a)) || (0, import_node_fs4.existsSync)((0, import_node_path5.join)(HOME, "Applications", a)));
+  const store = (0, import_node_path5.join)(process.env.LOCALAPPDATA || (0, import_node_path5.join)(HOME, "AppData", "Local"), "Packages");
+  try {
+    return (0, import_node_fs4.readdirSync)(store).some((n) => n.startsWith("OpenAI.Codex_"));
+  } catch {
+    return false;
+  }
+}
+function vibeDesktop() {
+  if (process.platform === "darwin") return ["Vibe.app", "Le Chat.app"].some((a) => (0, import_node_fs4.existsSync)((0, import_node_path5.join)("/Applications", a)) || (0, import_node_fs4.existsSync)((0, import_node_path5.join)(HOME, "Applications", a)));
+  return isDir((0, import_node_path5.join)(process.env.LOCALAPPDATA || (0, import_node_path5.join)(HOME, "AppData", "Local"), "Programs", "le-chat-desktop"));
+}
+async function listed(id) {
+  if (id === "mistral") {
+    if (!which("vibe") && !isDir(VIBE()) && !vibeDesktop()) return void 0;
+    try {
+      return new RegExp(`^\\s*name\\s*=\\s*"${name()}"`, "m").test((0, import_node_fs4.readFileSync)((0, import_node_path5.join)(VIBE(), "config.toml"), "utf8"));
+    } catch {
+      return false;
+    }
+  }
+  if (id === "google") {
+    if (!antigravity()) return void 0;
+    const e = googleConfig().mcpServers?.[name()];
+    return !!e && !e.disabled;
+  }
+  const p = which(id === "openai" ? "codex" : "claude");
+  if (id === "anthropic" && !p && claudeDesktopFile()) return !!desktopEntry();
+  if (!p && !(id === "openai" && chatgptDesktop())) return void 0;
+  if (id === "openai") {
+    const home2 = process.env.CODEX_HOME || (0, import_node_path5.join)(HOME, ".codex");
+    let toml = "";
+    try {
+      toml = (0, import_node_fs4.readFileSync)((0, import_node_path5.join)(home2, "config.toml"), "utf8");
+    } catch {
+      return false;
+    }
+    return codexHas(toml, name(), (market) => isDir((0, import_node_path5.join)(home2, "plugins", "cache", market, name())));
+  }
+  const r = await run(p, ["plugin", "list", "--json"], { ms: 45e3 });
+  if (r.timedOut) throw new Told("The app did not answer in time. Check again.");
+  if (r.code !== 0) {
+    const why = short(r.err || r.out, 160);
+    throw new Told(`The app could not list its plugins.${why ? ` "${why}"` : " Check again."}`);
+  }
+  const j = JSON.parse(r.out.slice(Math.max(0, r.out.search(/[[{]/))));
+  const all = Array.isArray(j) ? j : j.installed ?? j.plugins ?? [];
+  return all.some((x) => {
+    const n = String(x.id ?? x.pluginId ?? x.name ?? "");
+    return (n === name() || n.startsWith(`${name()}@`)) && x.enabled !== false && x.installed !== false;
+  });
+}
+async function look2(id) {
+  if (reading2.has(id)) return;
+  reading2.add(id);
+  try {
+    let c = await listed(id);
+    if (c && id === "anthropic" && claudeDesktopFile() && !desktopEntry()) c = false;
+    const at = c ? configured(id) : void 0;
+    states2[id] = c === void 0 ? { installed: false, connected: false } : at && !(0, import_node_fs4.existsSync)(at) ? { installed: true, connected: false, problem: "Nextra here needs an update: press Connect." } : { installed: true, connected: c };
+  } catch (e) {
+    states2[id] = { installed: true, connected: null, problem: short(e.message, 240) };
+  } finally {
+    reading2.delete(id);
+  }
+}
+function appStates(again) {
+  for (const a of APPS) if (again || !states2[a.id]) void look2(a.id);
+  return Object.fromEntries(APPS.map((a) => [a.id, { ...states2[a.id] ?? { installed: false, connected: null }, ...reading2.has(a.id) ? { checking: true } : {} }]));
+}
+var WHERE = {
+  openai: "The Codex part of ChatGPT desktop was not found on this computer. Install ChatGPT desktop with Codex, then try again.",
+  anthropic: "Claude was not found on this computer. Install Claude desktop from claude.ai/download, then try again.",
+  google: "Antigravity was not found on this computer. Install it from antigravity.google, then try again.",
+  mistral: "Mistral Vibe was not found on this computer. Install it, then try again."
+};
+function source() {
+  for (const d of [facts.pluginDir && (0, import_node_path5.join)(facts.pluginDir, "..", "..")]) if (d && (0, import_node_fs4.existsSync)((0, import_node_path5.join)(d, ".claude-plugin", "marketplace.json")) && (0, import_node_fs4.existsSync)((0, import_node_path5.join)(d, ".agents", "plugins", "marketplace.json"))) return d;
+  return ownMarket() ?? repo();
+}
+function hasGit() {
+  const g = which("git");
+  return !!g && (process.platform !== "darwin" || g !== "/usr/bin/git" || ["/Library/Developer/CommandLineTools/usr/bin/git", "/Applications/Xcode.app"].some((p) => (0, import_node_fs4.existsSync)(p)));
+}
+function ownMarket() {
+  const from = facts.pluginDir, n = name();
+  if (!facts.dataDir || !from || ![".claude-plugin", ".codex-plugin"].every((k) => (0, import_node_fs4.existsSync)((0, import_node_path5.join)(from, k, "plugin.json")))) return void 0;
+  const d = (0, import_node_path5.join)(facts.dataDir, "marketplace");
+  if (hasGit() && !(0, import_node_fs4.existsSync)(d)) return void 0;
+  const put = (f, o) => {
+    (0, import_node_fs4.mkdirSync)((0, import_node_path5.dirname)(f), { recursive: true });
+    (0, import_node_fs4.writeFileSync)(f, JSON.stringify(o, null, 2) + "\n");
+  };
+  (0, import_node_fs4.cpSync)(from, (0, import_node_path5.join)(d, "plugin"), { recursive: true });
+  put((0, import_node_path5.join)(d, ".claude-plugin", "marketplace.json"), { name: n, owner: { name: "Nextra" }, plugins: [{ name: n, source: "./plugin", version: wanted(".claude-plugin") }] });
+  put((0, import_node_path5.join)(d, ".agents", "plugins", "marketplace.json"), { name: n, plugins: [{ name: n, source: { source: "local", path: "./plugin" }, policy: { installation: "AVAILABLE", authentication: "ON_INSTALL" }, category: "Design" }] });
+  return d;
+}
+function copySkills(to) {
+  const all = skills();
+  if (!all.length) throw new Told(`The Nextra tools were added, but the skill is not part of this installation. Reinstall ${facts.product}, then press Connect again.`);
+  for (const [n, from] of all) (0, import_node_fs4.cpSync)(from, (0, import_node_path5.join)(to, n), { recursive: true });
+}
+var filesIn = (d) => (0, import_node_fs4.readdirSync)(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? filesIn((0, import_node_path5.join)(d, e.name)) : [(0, import_node_path5.join)(d, e.name)]);
+function sameSkills(to) {
+  const all = skills();
+  return all.length > 0 && all.every(([n, from]) => filesIn(from).every((f) => {
+    try {
+      return (0, import_node_fs4.readFileSync)(f).equals((0, import_node_fs4.readFileSync)((0, import_node_path5.join)(to, n, (0, import_node_path5.relative)(from, f))));
+    } catch {
+      return false;
+    }
+  }));
+}
+var readJson = (p) => {
+  try {
+    return JSON.parse((0, import_node_fs4.readFileSync)(p, "utf8"));
+  } catch {
+    return void 0;
+  }
+};
+var older2 = (a, b) => a.localeCompare(b, void 0, { numeric: true }) < 0;
+var CODEX = () => process.env.CODEX_HOME || (0, import_node_path5.join)(HOME, ".codex");
+var CLAUDE = () => process.env.CLAUDE_CONFIG_DIR || (0, import_node_path5.join)(HOME, ".claude");
+var wanted = (kind) => String(facts.pluginDir && readJson((0, import_node_path5.join)(facts.pluginDir, kind, "plugin.json"))?.version || facts.version || "");
+var vibeBlock = (toml) => toml.split(/^(?=[ \t]*\[)/m).find((p) => /^[ \t]*\[\[mcp_servers\]\]/.test(p) && new RegExp(`^[ 	]*name[ 	]*=[ 	]*"${name()}"`, "m").test(p));
+function configured(id) {
+  if (id === "google") {
+    try {
+      return googleConfig().mcpServers?.[name()]?.args?.[0];
+    } catch {
+      return void 0;
+    }
+  }
+  if (id === "anthropic") return desktopEntry()?.args?.[0];
+  if (id !== "mistral") return void 0;
+  let toml = "";
+  try {
+    toml = (0, import_node_fs4.readFileSync)((0, import_node_path5.join)(VIBE(), "config.toml"), "utf8");
+  } catch {
+    return void 0;
+  }
+  const m = /^[ \t]*args[ \t]*=[ \t]*\[[ \t]*("(?:\\.|[^"\\])*"|'[^']*')/m.exec(vibeBlock(toml) ?? "")?.[1];
+  if (!m) return void 0;
+  if (m.startsWith("'")) return m.slice(1, -1);
+  try {
+    return JSON.parse(m);
+  } catch {
+    return void 0;
+  }
+}
+var elsewhere = (id) => {
+  const c = configured(id);
+  return !!c && !!facts.bridge && slash(c).toLowerCase() !== slash(facts.bridge).toLowerCase();
+};
+function refresher(id, cli) {
+  const n = name(), ours = `${n}@${n}`;
+  const result = (now, want) => older2(now, want) ? `version ${now} is installed; ${want} is not available from the plugin's source yet` : "updated";
+  if (id === "anthropic") {
+    const installed = () => {
+      const have = readJson((0, import_node_path5.join)(CLAUDE(), "plugins", "installed_plugins.json"))?.plugins?.[ours];
+      return String((Array.isArray(have) ? have.find((x) => x.scope === "user") ?? have[0] : have)?.version ?? "");
+    };
+    const want = wanted(".claude-plugin");
+    if (!installed() || !older2(installed(), want)) return void 0;
+    return async () => {
+      const src = source(), known3 = readJson((0, import_node_path5.join)(CLAUDE(), "plugins", "known_marketplaces.json"))?.[n]?.source?.path;
+      if (known3 && (!(0, import_node_fs4.existsSync)(known3) || src !== repo() && (0, import_node_path5.resolve)(known3) !== (0, import_node_path5.resolve)(src))) {
+        await cli(["plugin", "marketplace", "remove", n]);
+        await cli(["plugin", "marketplace", "add", src]);
+        await cli(["plugin", "install", ours, "--scope", "user"]);
+      } else {
+        await cli(["plugin", "marketplace", "update", n]);
+        await cli(["plugin", "update", ours, "--scope", "user"]);
+      }
+      return result(installed(), want);
+    };
+  }
+  if (id === "openai") {
+    const installed = () => {
+      try {
+        return (0, import_node_fs4.readdirSync)((0, import_node_path5.join)(CODEX(), "plugins", "cache", n, n)).filter((v) => /^\d+\.\d+/.test(v)).sort((a, b) => older2(a, b) ? -1 : 1).pop() ?? "";
+      } catch {
+        return "";
+      }
+    };
+    const want = wanted(".codex-plugin");
+    if (!installed() || !older2(installed(), want)) return void 0;
+    return async () => {
+      const src = source();
+      let toml = "";
+      try {
+        toml = (0, import_node_fs4.readFileSync)((0, import_node_path5.join)(CODEX(), "config.toml"), "utf8");
+      } catch {
+      }
+      if (src === repo() && new RegExp(`^\\[marketplaces\\.(?:${n}|"${n}")\\][^\\[]*?^source_type[ \\t]*=[ \\t]*"git"`, "m").test(toml)) {
+        await cli(["plugin", "marketplace", "upgrade", n]);
+        await cli(["plugin", "add", ours]);
+      } else {
+        await cli(["plugin", "marketplace", "remove", n], /not (found|configured|added)/i);
+        try {
+          await cli(["plugin", "marketplace", "add", src]);
+          await cli(["plugin", "add", ours]);
+        } catch (e) {
+          throw new Told(`The old Nextra plugin was removed, but the new one could not be added. Check the internet connection, then press Connect again. ${e.message}`);
+        }
+      }
+      return result(installed(), want);
+    };
+  }
+  const to = (0, import_node_path5.join)(id === "google" ? GOOGLE() : VIBE(), "skills");
+  const moved = elsewhere(id);
+  if (!moved && (!skills().length || sameSkills(to))) return void 0;
+  return async () => {
+    if (moved && id === "google") writeGoogle();
+    else if (moved) {
+      const f = (0, import_node_path5.join)(VIBE(), "config.toml"), old = (0, import_node_fs4.readFileSync)(f, "utf8"), block = vibeBlock(old);
+      (0, import_node_fs4.copyFileSync)(f, `${f}.before-nextra`);
+      (0, import_node_fs4.writeFileSync)(f, old.replace(block, () => block.replace(/^([ \t]*args[ \t]*=[ \t]*\[[ \t]*)("(?:\\.|[^"\\])*"|'[^']*')/m, (_, a) => a + JSON.stringify(slash(facts.bridge)))));
+    }
+    copySkills(to);
+    return "updated";
+  };
+}
+function vibeToml(old, n, bridge) {
+  const flat = old.replace(/"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'[^'\n]*'|#[^\n]*/g, (m) => (m[0] === "#" ? " " : "x").repeat(m.length));
+  const at = (r, s, i) => {
+    r.lastIndex = i;
+    return r.exec(s)?.[0];
+  };
+  let t = old, depth = 0;
+  for (let i = old.startsWith("\uFEFF") ? 1 : 0, start2 = true; i < flat.length; i++) {
+    if (start2 && !depth) {
+      if (at(/[ \t]*\[/y, flat, i)) break;
+      const key = at(/[ \t]*(?:mcp_servers|"mcp_servers"|'mcp_servers')[ \t]*=[ \t]*/y, old, i);
+      if (key) {
+        const empty = at(/\[\s*\]/y, flat, i + key.length);
+        if (!empty) throw new Told(`Mistral Vibe's config.toml already lists connectors as "mcp_servers = [...]", which Nextra cannot add to without breaking the file, so it was not changed. Turn them into [[mcp_servers]] entries, then try again.`);
+        const end = i + key.length + empty.length;
+        t = old.slice(0, i) + old.slice(end + (at(/[^\n]*\n?/y, old, end)?.length ?? 0));
+        break;
+      }
+    }
+    if (flat[i] === "[" || flat[i] === "{") depth++;
+    else if (flat[i] === "]" || flat[i] === "}") depth--;
+    start2 = flat[i] === "\n";
+  }
+  return `${t}${t && !t.endsWith("\n") ? "\n" : ""}
+[[mcp_servers]]
+name = "${n}"
+transport = "stdio"
+command = "node"
+args = [${JSON.stringify(slash(bridge))}]
+`;
+}
+function appConnect(id) {
+  const app = APPS.find((a) => a.id === id);
+  if (!app) throw new Told("Unknown app.");
+  const cli = async (args, again = /already/i) => {
+    const p = which(id === "openai" ? "codex" : "claude");
+    let r = await run(p, args, { ms: 5 * 6e4 });
+    if (r.code !== 0 && /access is denied|EPERM|EBUSY|os error (5|32)\b/i.test(r.out + r.err)) {
+      await new Promise((s) => setTimeout(s, 2e3));
+      r = await run(p, args, { ms: 5 * 6e4 });
+    }
+    if (r.code !== 0 && !again.test(r.out + r.err)) throw new Told(`${app.target} did not accept the plugin. "${short(r.err || r.out, 240)}"`);
+  };
+  const n = name();
+  const install = {
+    anthropic: async () => {
+      const code = !!which("claude"), file = claudeDesktopFile();
+      if (code) {
+        await cli(["plugin", "marketplace", "add", source()]);
+        await cli(["plugin", "install", `${n}@${n}`, "--scope", "user"]);
+      }
+      if (file) writeServer(file, "Claude");
+      return code && file ? "plugin installed, tools added to Claude desktop" : code ? "plugin installed" : "tools added to Claude desktop";
+    },
+    openai: async () => {
+      (0, import_node_fs4.mkdirSync)(CODEX(), { recursive: true });
+      await cli(["plugin", "marketplace", "add", source()]);
+      await cli(["plugin", "add", `${n}@${n}`]);
+      return "plugin installed";
+    },
+    google: async () => {
+      writeGoogle();
+      copySkills((0, import_node_path5.join)(GOOGLE(), "skills"));
+      return "tools and skills added";
+    },
+    mistral: async () => {
+      const f = (0, import_node_path5.join)(VIBE(), "config.toml");
+      (0, import_node_fs4.mkdirSync)(VIBE(), { recursive: true });
+      const old = (0, import_node_fs4.existsSync)(f) ? (0, import_node_fs4.readFileSync)(f, "utf8") : "";
+      const next2 = vibeToml(old, n, facts.bridge);
+      if (old) (0, import_node_fs4.copyFileSync)(f, `${f}.before-nextra`);
+      (0, import_node_fs4.writeFileSync)(f, next2);
+      copySkills((0, import_node_path5.join)(VIBE(), "skills"));
+      return "tools and skills added";
+    }
+  };
+  let had = false;
+  const steps = [
+    ["find", `Find ${app.target}`, async () => {
+      const c = await listed(id);
+      if (c === void 0) throw new Told(WHERE[id]);
+      had = c;
+      return c ? "Nextra is already there" : "found";
+    }],
+    ["install", "Add Nextra", async (c) => {
+      if (id === "openai" && codexMissing()) await installCodex(c);
+      if (had) {
+        const file = id === "anthropic" ? claudeDesktopFile() : void 0;
+        const added = !!file && !desktopEntry();
+        if (file && (added || elsewhere(id))) writeServer(file, "Claude");
+        const update = refresher(id, cli);
+        if (update) {
+          c.detail("Updating. This can take a minute.");
+          return update();
+        }
+        if (added) return "tools added to Claude desktop";
+        if ((id === "google" || id === "mistral") && !skills().length) copySkills("");
+        return "already added";
+      }
+      c.detail("This can take a minute.");
+      return install[id]();
+    }],
+    ["tools", "Check the Nextra tools", async () => (await appTest()).text],
+    ["verify", `Check in ${app.target}`, async () => {
+      await look2(id);
+      if (!states2[id]?.connected) throw new Told(states2[id]?.problem ?? `${app.target} does not list Nextra yet. Restart it and check again.`);
+      const left = { openai: "Restart ChatGPT desktop and start a new chat.", anthropic: claudeDesktopFile() ? process.platform === "darwin" ? "Quit Claude completely (Cmd+Q) and open it again." : "Quit Claude completely (its icon by the clock, Quit) and open it again." : "Start a new chat in Claude Code.", google: "Restart Antigravity and start a new chat.", mistral: vibeDesktop() ? "Start a new Vibe session. In the Vibe desktop app, also switch on local MCP servers in the Vibe Work settings." : "Start a new Vibe session." }[id];
+      states2[id].step = left;
+      return left;
+    }]
+  ];
+  return startJob(steps);
+}
+async function appTest() {
+  if (!facts.bridge || !(0, import_node_fs4.existsSync)(facts.bridge)) throw new Told(`The ${facts.product} tools were not found. Reinstall ${facts.product}.`);
+  const m = await Mcp.open({ name: name(), command: "node", args: [facts.bridge], env: facts.servers[0]?.env }, accountEnv(), 3e4);
+  try {
+    const tools = m.tools.map((t) => t.name);
+    if (!tools.length) throw new Told("The Nextra tools started but offered no tool.");
+    return { text: `${tools.length} tools answer: ${tools.join(", ")}`, tools };
+  } finally {
+    m.close();
+  }
+}
+function universal(what) {
+  const b = slash(facts.bridge), n = name();
+  switch (what) {
+    case "json":
+      return { text: JSON.stringify({ mcpServers: { [n]: { command: "node", args: [b] } } }, null, 2) };
+    case "command":
+      return { text: `node "${b}"` };
+    case "instructions":
+      return { text: `Use the ${facts.product} MCP server (${n}) to work on the file that is open in ${facts.host === "axisvm" ? "AxisVM" : "Rhino and Grasshopper"}. Start with memory {action:'list'}, then query. Query before you change something, check the result with query or view, and use undo when a change was wrong. Read the skill ${n} (SKILL.md) before the first change.` };
+    case "skill": {
+      const f = skillFile();
+      if (!f) throw new Told("The skill is not part of this installation.");
+      return { text: (0, import_node_fs4.readFileSync)(f, "utf8"), path: f };
+    }
+    case "plugin": {
+      if (!facts.pluginDir || !isDir(facts.pluginDir)) throw new Told("The plugin package is not part of this installation.");
+      return { path: facts.pluginDir };
+    }
+    default:
+      throw new Told("Unknown item.");
+  }
+}
+
+// packages/connect/service/chat.ts
+var import_node_fs6 = require("node:fs");
+var import_node_os2 = require("node:os");
+var import_node_path7 = require("node:path");
+
+// packages/connect/service/litellm.ts
+var import_node_crypto3 = require("node:crypto");
 var import_node_readline2 = require("node:readline");
 var import_node_fs5 = require("node:fs");
 var import_promises = require("node:fs/promises");
@@ -2126,7 +2328,7 @@ async function getUv(c) {
   const r = await fetch(`https://github.com/astral-sh/uv/releases/download/${UV}/${f[0]}`, { signal: c.signal });
   if (!r.ok) throw new Told(`The download did not finish (${r.status}). Try again.`);
   const b = Buffer.from(await r.arrayBuffer());
-  if ((0, import_node_crypto2.createHash)("sha256").update(b).digest("hex") !== f[1]) throw new Told("The download was not what was expected, so it was not used. Try again later.");
+  if ((0, import_node_crypto3.createHash)("sha256").update(b).digest("hex") !== f[1]) throw new Told("The download was not what was expected, so it was not used. Try again later.");
   const tmp = (0, import_node_path6.join)(home(), "uv-unpack");
   (0, import_node_fs5.rmSync)(tmp, { recursive: true, force: true });
   (0, import_node_fs5.mkdirSync)(tmp, { recursive: true });
@@ -2356,7 +2558,7 @@ var litellm = {
   }
 };
 
-// service/chat.ts
+// packages/connect/service/chat.ts
 var limits = { idleMs: 20 * 6e4 };
 var runs = /* @__PURE__ */ new Map();
 var chats = /* @__PURE__ */ new Map();
@@ -2594,7 +2796,7 @@ function dropRuntime(rt) {
   }
 }
 
-// service/main.ts
+// packages/connect/service/main.ts
 var ops = {
   hello: (a) => {
     Object.assign(facts, a);

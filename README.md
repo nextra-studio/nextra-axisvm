@@ -127,6 +127,33 @@ Or download the Claude ZIP, extract it, and start `claude --plugin-dir PATH_TO_E
 
 </details>
 
+<details>
+<summary><strong>Claude desktop, Antigravity or Mistral Vibe: add it by hand (if the Connect button fails)</strong></summary>
+
+Try **Settings > AI > External AI Apps > Connect** first. If it fails, add the tools yourself:
+
+- Server file: `server\index.js` inside the extracted agent kit ZIP (below), or inside the installed plugin
+
+**Antigravity:** open `~/.gemini/config/mcp_config.json` (Windows: `%USERPROFILE%\.gemini\config\mcp_config.json`). Add the entry inside `mcpServers`, keep your other entries, and restart Antigravity. Use the full path to the server file, with `/`.
+
+```json
+{ "mcpServers": { "nextra-axisvm": { "command": "node", "args": ["C:/full/path/to/index.js"] } } }
+```
+
+**Mistral Vibe:** open `~/.vibe/config.toml` (Windows: `%USERPROFILE%\.vibe\config.toml`), add this at the end, and restart Vibe. In the Vibe desktop app, also switch on local MCP servers in its settings.
+
+```toml
+[[mcp_servers]]
+name = "nextra-axisvm"
+transport = "stdio"
+command = "node"
+args = ["C:/full/path/to/index.js"]
+```
+
+**Claude desktop:** open `claude_desktop_config.json` (Claude: **Settings > Developer > Edit Config**), add the same entry inside `mcpServers` as for Antigravity, then quit Claude completely and open it again. ChatGPT: follow the steps above.
+
+</details>
+
 ### 2. Set up the AxisVM connection
 
 **[Download AxisVM setup (NextraAxisVM-Setup.zip)](https://github.com/nextra-studio/nextra-axisvm/releases/latest/download/NextraAxisVM-Setup.zip)**
@@ -224,13 +251,13 @@ the top right of the panel.
   The model lists come live from your account or provider.
 - **Settings** has five tabs: **AI**, **Quick & keys**, **Voice**, **Nexiy** and **Commands**.
 - **AI > Nextra AI Chat:** connect your ChatGPT account (through Codex) or your Claude account (through the official Claude
-  Code program). Google sign-in works only for Gemini Code Assist Standard or Enterprise and has not been tested. Mistral
-  account sign-in is not available yet. Under **Advanced** you can use your own API key: OpenAI, Anthropic, Google, Mistral,
+  Code program). Google and Mistral account sign-in are not available yet. Under **Advanced** you can use your own API key: OpenAI, Anthropic, Google, Mistral,
   DeepSeek, Kimi, xAI, OpenRouter, Ollama or a custom server. The first time, Nextra sets up a small helper for these
   providers. This happens once and does not change your own programs.
-- **AI > External AI Apps:** install Nextra into ChatGPT desktop, Claude / Cowork, Gemini CLI or Mistral Vibe, or use
-  **Universal integration** for any other app that works with MCP. In the Claude desktop app, also add the plugin once under
-  **Customize > Plugins**.
+- **AI > External AI Apps:** install Nextra into ChatGPT desktop, Claude / Cowork, Antigravity or Mistral Vibe, or use
+  **Universal integration** for any other app that works with MCP. In the Claude desktop app, Connect adds the tools: quit Claude and
+  open it again. For the guidance skills there too, install the plugin
+  under **Customize > Plugins** instead of pressing Connect: it brings the tools and the skills.
 - Chat needs [Node.js](https://nodejs.org/en/download). Keys are stored by Windows for your user account. Nextra never
   switches from an account to a paid key by itself.
 
