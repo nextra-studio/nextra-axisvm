@@ -2,6 +2,7 @@
 import glob
 import os
 
+from . import toolbox
 from .core import NxError, cfg, trunc
 from .store import user_dir, mem_dir, _read, _write, _slug
 
@@ -21,7 +22,9 @@ def lib_dirs():
 def lib_files():
     for d in lib_dirs():
         for f in sorted(glob.glob(os.path.join(d, "**", "*.py"), recursive=True))[:400]:
-            yield f
+            if not toolbox.copy_of(f):
+                yield f
+    yield from toolbox.files("scripts", "*.py")
 
 
 def lib_summary(path):

@@ -4,6 +4,7 @@ import os
 import re
 from collections import Counter
 
+from . import toolbox
 from .core import ENGINE_DIR, NxError, cfg, trunc
 from .store import user_dir, _read, meta, workflow_files
 from .library import lib_files, lib_summary
@@ -31,6 +32,11 @@ def docs(topic, r):
         for f in sorted(glob.glob(os.path.join(sd, "**", "*.md"), recursive=True)):
             files.append(f)
             rel[f] = os.path.relpath(f, sd).replace("\\", "/")
+    for f, name in toolbox.pages():
+        files.append(f)
+        rel[f] = name
+    if topic and topic.lower() in ("skills/" + toolbox.ID, toolbox.ID):
+        topic = "skills/%s/SKILL.md" % toolbox.ID
     if not topic:
         for f in files:
             if os.path.basename(f).startswith("_"):

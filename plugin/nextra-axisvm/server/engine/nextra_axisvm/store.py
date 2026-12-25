@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 
+from . import toolbox
 from .core import APPDIR, NxError, cfg
 
 
@@ -60,7 +61,9 @@ def _slug(s):
 
 
 def workflow_files():
-    return sorted(f for f in glob.glob(os.path.join(user_dir(), "workflows", "*.md")) if not os.path.basename(f).startswith("_"))
+    own = sorted(f for f in glob.glob(os.path.join(user_dir(), "workflows", "*.md"))
+                 if not os.path.basename(f).startswith("_") and not toolbox.copy_of(f))
+    return own + toolbox.files("workflows", "*.md")
 
 
 README = """# NextraAxisVM: your folder

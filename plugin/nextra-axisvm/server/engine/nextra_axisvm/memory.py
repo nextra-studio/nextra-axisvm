@@ -3,6 +3,7 @@
   user/preferences.md     standing instructions, shown at every session start (memory list)
   user/workflows/*.md     index (name + `when:`) at session start, full text on demand (query docs)
   user/scripts/           the user's Python scripts for `run {lib:'name'}`
+  toolbox.txt             on / off: the switch for Nextra Toolbox for AxisVM (toolbox.py)
   memory/rules.md         learned rules, only written after the user approved them (compact -> set_rules)
   memory/mistakes.log     raw error log (auto + manual)
   memory/library/         scripts saved by the AI (run save_as / memory save_script)
@@ -14,6 +15,7 @@ import re
 import time
 from collections import Counter
 
+from . import toolbox
 from .core import STATE, NxError, trunc
 from .store import user_dir, mem_dir, _p, _read, _write, meta, _slug, workflow_files  # noqa: F401 (memory.<name> for every caller)
 
@@ -142,6 +144,9 @@ def session_text():
         for f in wf[:40]:
             t = _read(f)
             out.append("- %s: %s" % (os.path.splitext(os.path.basename(f))[0], trunc(meta(t, "when") or "", 110)))
+    if toolbox.on():
+        out.append("## skills the user switched on (when one fits the request, read it before the work: query {scope:'docs', filter:'skills/<id>'})")
+        out.append("- %s: %s" % (toolbox.ID, trunc(meta(_read(os.path.join(toolbox.skill(), "SKILL.md")), "description") or "", 400)))
     rules = _read(_p("rules.md")).strip()
     out.append("## rules (learned, user-approved)")
     out.append(rules or "(none)")
@@ -320,6 +325,10 @@ def run(a, r):
             raise NxError("only scripts in the AI's memory library can be deleted", p)
         os.remove(p)
         r.line("deleted " + p)
+    elif action == "toolbox":            # the panel's switch (Settings > Skills)
+        if a.has("on"):
+            toolbox.switch(a.bool("on"))
+        r.line(toolbox.state())
     else:
         raise NxError("memory action '%s' unknown" % action,
                       "list | save_pref | set_prefs | log_mistake | compact | set_rules | save_script | read_script | delete_script | save_workflow | project | save_project")

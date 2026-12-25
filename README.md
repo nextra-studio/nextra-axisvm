@@ -257,7 +257,10 @@ the top right of the panel.
 - **The button in the text box** shows who answers and with which model. Its menu has **Chat** and **Quick** (and **Command**
   when you switched it on; **Quick** is not included in the download), your connected accounts and the last key you tested under **Advanced**, and **Connect another AI**.
   The model lists come live from your account or provider.
-- **Settings** has five tabs: **AI**, **Quick & keys**, **Voice**, **Nexiy** and **Commands**.
+- **Settings** has six tabs: **AI**, **Quick & keys**, **Voice**, **Nexiy**, **Commands** and **Skills**.
+- **Settings > Skills** has a switch for [Nextra Toolbox for AxisVM](https://nextra.studio/tools/axisvm-toolbox), a separate
+  program with its own installer (1.1.0 or newer). Switched on, the assistant uses the guides and tools of the toolbox. It reads
+  them from the toolbox's own folder, so after an update of the toolbox it has the new ones.
 - **AI > Nextra AI Chat:** connect your ChatGPT account (through Codex), your Claude account (through the official Claude
   Code program) or your Google account (through the official Antigravity program). Signing in with a Mistral account is not available yet. Under **Advanced** you can use your own API key: OpenAI, Anthropic, Google, Mistral,
   DeepSeek, Kimi, xAI, OpenRouter, Ollama or a custom server. The first time, Nextra sets up a small helper for these
