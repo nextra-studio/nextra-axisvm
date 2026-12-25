@@ -897,6 +897,7 @@ var steerLimits = {
   /** Antigravity without a first sign of life this long: the person is told */
   busyMs: 25e3
 };
+var startMs = (rt) => rt === "gemini" ? { hello: 24e4, session: 24e4 } : { hello: 6e4, session: 12e4 };
 var AcpChat = class {
   models = [];
   model;
@@ -943,11 +944,11 @@ var AcpChat = class {
       if (m === "session/update") this.update(p.update);
     };
     try {
-      const i = await this.rpc.call("initialize", { protocolVersion: 1, clientInfo: { name: "nextra", title: "Nextra", version: "1" }, clientCapabilities: { fs: { readTextFile: true, writeTextFile: false }, terminal: false } }, 6e4);
+      const i = await this.rpc.call("initialize", { protocolVersion: 1, clientInfo: { name: "nextra", title: "Nextra", version: "1" }, clientCapabilities: { fs: { readTextFile: true, writeTextFile: false }, terminal: false } }, startMs(this.rt).hello);
       if (i.protocolVersion !== 1) throw new Told(`${c.name} speaks another version of the agent protocol. Update Nextra.`);
       this.image = !!i.agentCapabilities?.promptCapabilities?.image;
       this.steering = !!(i._meta?.steering?.supported ?? i.agentCapabilities?._meta?.steering?.supported);
-      const s = await this.rpc.call("session/new", { cwd: this.dir, mcpServers: this.servers.map((x) => ({ name: x.name, command: nodeCommand(x), args: x.args, env: Object.entries(x.env ?? {}).map(([name3, value]) => ({ name: name3, value })) })) }, 12e4);
+      const s = await this.rpc.call("session/new", { cwd: this.dir, mcpServers: this.servers.map((x) => ({ name: x.name, command: nodeCommand(x), args: x.args, env: Object.entries(x.env ?? {}).map(([name3, value]) => ({ name: name3, value })) })) }, startMs(this.rt).session);
       this.id = s.sessionId;
       this.options(s.configOptions);
       if (this.rt === "mistral") await this.rpc.call("session/set_mode", { sessionId: this.id, modeId: "ask" }, 3e4);
