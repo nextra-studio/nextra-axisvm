@@ -3,7 +3,7 @@
 What an AI app (Claude, ChatGPT / Codex, a CLI in the Nexiy panel) can call, and every function of the panel's command
 line. The tools run on your computer, on the AxisVM model you have open. Every change is one AxisVM undo step.
 
-## The seven tools
+## The eight tools
 
 | Tool | What it does |
 |---|---|
@@ -14,6 +14,7 @@ line. The tools run on your computer, on the AxisVM model you have open. Every c
 | `undo` | Back to before a checkpoint, or the last N steps, through AxisVM's own undo (refuses if you edited in AxisVM since). |
 | `memory` | Your preferences, workflows, learned rules, scripts and the open model's project note, kept outside the plugin. |
 | `ops` | The command line's typed functions (geometry, members, surfaces, loads, design, mesh, analysis, checks, questions, files and AxisVM's window: tab, show, view, show_selected); one undo step per call or per batch. |
+| `parametric` | A structure with sliders in its own window: the AI writes the logic once, you move the sliders and press Apply, with no AI. Saved ones are in Nexiy's Saved list. |
 
 ### Arguments
 

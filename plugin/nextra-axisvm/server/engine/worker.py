@@ -86,7 +86,10 @@ def main():
         core.BUSY.update(tool=tool, since=time.time())
         try:
             reply = core.dispatch(tool, args)
-            send({"id": rid, "ok": reply.ok, "text": reply.text(), "images": reply.images})
+            out = {"id": rid, "ok": reply.ok, "text": reply.text(), "images": reply.images}
+            if reply.studio is not None:
+                out["studio"] = reply.studio
+            send(out)
         except Exception as e:                   # dispatch already formats NxError; this is a last resort
             send({"id": rid, "ok": False, "text": "internal error: %s\n%s" % (e, traceback.format_exc(limit=4)), "images": []})
         finally:

@@ -8,6 +8,16 @@ LINE_TYPES = {0: "truss", 1: "beam", 2: "rib", 3: "spring", 4: "gap", 5: "edge",
 SURF_TYPES = {0: "hole", 1: "membrane", 2: "membrane-strain", 3: "plate", 4: "shell"}
 
 
+def line_members(model):
+    """{line: its member}; lines that are no member are left out"""
+    n = model.Lines.Count
+    if not n:
+        return {}
+    got = model.Lines.BulkGetMemberIds(list(range(1, n + 1)))
+    ids = got[0] if isinstance(got[0], (tuple, list)) else got[1]
+    return {i: int(k) for i, k in enumerate(ids, 1) if int(k) > 0}
+
+
 class Snapshot:
     def __init__(self, model, loads=True):
         self.model = model
@@ -66,6 +76,14 @@ class Snapshot:
         if loads and self.nloads <= 5000:
             L = m.Loads
             self.load_rows = [(L.LoadType[i], L.ElementId[i], L.LoadCaseId[i]) for i in range(1, self.nloads + 1)]
+
+    def member_line(self, member):
+        """the first line of a member: after saving, AxisVM keeps the loads of a line on its member"""
+        if not hasattr(self, "_mline"):
+            self._mline = {}
+            for i, k in line_members(self.model).items():
+                self._mline.setdefault(k, i)
+        return self._mline.get(member, 0)
 
     @staticmethod
     def _names(coll):

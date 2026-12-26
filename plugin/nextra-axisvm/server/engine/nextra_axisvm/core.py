@@ -4,7 +4,7 @@ import os
 import re
 import time
 
-VERSION = "0.2.17"
+VERSION = "0.2.18"
 APPDIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "NextraAxisVM")
 LOCALDIR = os.path.join(os.environ.get("LOCALAPPDATA") or APPDIR, "NextraAxisVM")
 ENGINE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -60,6 +60,7 @@ class Reply:
         self.lines = []
         self.images = []
         self.ok = True
+        self.studio = None          # for the Studio window (parametric), not text for the model
 
     def line(self, s=""):
         self.lines.append(str(s))
@@ -189,7 +190,7 @@ def ranges(nums, prefix=""):
 
 
 # ------------------------------------------------------------------ dispatch
-TOOLS = ("view", "query", "run", "edit", "undo", "memory", "ops")
+TOOLS = ("view", "query", "run", "edit", "undo", "memory", "ops", "parametric")
 
 
 def dispatch(tool, args):
@@ -222,12 +223,15 @@ def dispatch(tool, args):
         elif tool == "ops":
             from . import ops
             ops.run(a, r)
+        elif tool == "parametric":
+            from . import parametric
+            parametric.run(a, r)
         else:
             raise NxError("unknown tool '%s'" % tool, "tools: " + ", ".join(TOOLS))
         bad = a.unused()
         if bad:
             r.line("(ignored args: %s)" % ", ".join(bad))
-        hint = memory.recurring_hint()
+        hint = memory.recurring_hint() if a.d.get("by") != "studio" else None
         if hint:
             r.line(hint)
     except NxError as e:

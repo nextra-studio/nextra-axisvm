@@ -10,7 +10,7 @@ const os = require("os");
 const { spawn } = require("child_process");
 const readline = require("readline");
 
-const VERSION = "0.2.17";
+const VERSION = "0.2.18";
 const MODE = (process.env.NEXTRA_MODE || "full").toLowerCase();
 // ops (typed function menu for the decision-API assistant) is off the default tool list: every listed tool's schema is
 // paid in tokens by every session. NEXTRA_OPS=1 lists it (the assistant panel, tests, or a user who wants it).
@@ -114,7 +114,7 @@ function toContent(msg, prefix) {
   return content;
 }
 
-const LONG = { edit: 900, run: 600, ops: 900 };
+const LONG = { edit: 900, run: 600, ops: 900, parametric: 900 };
 
 async function callTool(name, args) {
   args = args || {};
@@ -158,7 +158,7 @@ rl.on("line", async line => {
         protocolVersion: (params && params.protocolVersion) || "2025-06-18",
         capabilities: { tools: {} },
         serverInfo: { name: "nextra-axisvm", version: VERSION },
-        instructions: "AxisVM via 7 tools. Start with memory {action:'list'}, then query (text) before view/edit. Model edits: edit ops shorthand (query {scope:'docs', filter:'shorthand'}) > library script > run code. Units m, kN. Several AxisVM windows: query {scope:'instances'} then instance:'file.axs' once (sticky). A question about results: query {scope:'context', filter:'<the question>'} gives the exact call. Slow call or dialog: query {scope:'status'} (its 'own call' line is your call, not AxisVM busy). AxisVM's window (a tab, a result, the view): ops run fn:'tab'|'show'|'view'. After building or changing a structure: query {scope:'structure'} and report what it finds.",
+        instructions: "AxisVM via 8 tools. Start with memory {action:'list'}, then query (text) before view/edit. A new structure that is parametric or not fully decided (open sizes, counts, shape): parametric, on your own. Model edits: edit ops shorthand (query {scope:'docs', filter:'shorthand'}) > library script > run code. Units m, kN. Several AxisVM windows: query {scope:'instances'} then instance:'file.axs' once (sticky). A question about results: query {scope:'context', filter:'<the question>'} gives the exact call. Slow call or dialog: query {scope:'status'} (its 'own call' line is your call, not AxisVM busy). AxisVM's window (a tab, a result, the view): ops run fn:'tab'|'show'|'view'. After building or changing a structure: query {scope:'structure'} and report what it finds.",
       } });
     } else if (method === "tools/list") {
       out({ jsonrpc: "2.0", id, result: { tools: TOOLS } });

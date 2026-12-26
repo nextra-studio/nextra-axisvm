@@ -241,8 +241,8 @@ def section(model, spec, unit=0.001, known=None):
         try:
             if kind == "rect" and len(d) == 2:
                 return check(cs.AddRectangular(spec, d[0], d[1], a.cspOther), "section " + spec)
-            if kind in ("rhs", "shs") and len(d) >= 2:
-                b, h, t = (d + [d[-1]])[:3] if kind == "rhs" else (d[0], d[0], d[1])
+            if kind in ("rhs", "shs") and (len(d) == 3 or (kind == "shs" and len(d) == 2)):
+                b, h, t = d if len(d) == 3 else (d[0], d[0], d[1])      # SHS 120x120x6 and SHS 120x6
                 return check(cs.AddRectangularHollow(spec, b, h, t, t), "section " + spec)
             if kind in ("pipe", "chs") and len(d) == 2:
                 # a pipe refuses cspOther and cspWelded (cseNotAllowedProcessForShape, X8 2026-12-16): rolled, else cold-formed

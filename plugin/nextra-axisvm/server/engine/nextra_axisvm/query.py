@@ -217,6 +217,8 @@ def _loads_on(snap, prefixes, i, r):
     hits = []
     for k, (t, el, lc) in enumerate(snap.load_rows, 1):
         nm = names.get(t, str(t))
+        if "Member" in nm:
+            nm, el = nm.replace("Member", "") if nm[0] != "M" else "Beam" + nm[6:], snap.member_line(el)
         if el == i and any(nm.lower().startswith(p) for p in prefixes):
             hits.append("%s[%s]" % (nm, snap.cases[lc] if lc < len(snap.cases) else lc))
     if hits:
@@ -246,7 +248,9 @@ def loads_query(a, r):
         r.line("case %d '%s': %d load(s)%s" % (i, snap.cases[i], len(items), (" — " + ", ".join("%s %d" % kv for kv in cnt.items())) if cnt else ""))
         if want:
             for k, t, el in items[: a.int("limit", 80)]:
-                pre = "n" if t.startswith("Nodal") else "d" if t.startswith("Domain") else "l" if t.startswith(("Beam", "Rib", "Truss")) else "#"
+                if "Member" in t:
+                    el = snap.member_line(el)
+                pre = "n" if t.startswith("Nodal") else "d" if t.startswith("Domain") else "l" if t.startswith(("Beam", "Rib", "Truss", "Member")) else "#"
                 r.line("  load %d %s on %s%d" % (k, t, pre, el))
     for i in range(1, len(snap.combos)):
         try:

@@ -1,14 +1,14 @@
 ---
 name: nextra-axisvm
-description: Drive AxisVM (structural finite element software) through the NextraAxisVM MCP tools (view, query, edit, run, undo, memory). Use for any AxisVM task: reading or checking the open model, building frames/slabs/walls, sections and materials, supports, loads, combinations, linear analysis, results (displacements, reactions, internal forces), DXF/IFC/AXS import, importing Rhino geometry, PyAxisVM / COM scripting. The tools run on the user's computer: in the Claude app, check the computer link (get_device_info) and tool-search "nextra" before concluding they are missing.
+description: Drive AxisVM (structural finite element software) through the NextraAxisVM MCP tools (view, query, edit, run, undo, memory, parametric). Use for any AxisVM task: reading or checking the open model, building frames/slabs/walls, parametric structures with sliders and design variants, sections and materials, supports, loads, combinations, linear analysis, results (displacements, reactions, internal forces), DXF/IFC/AXS import, importing Rhino geometry, PyAxisVM / COM scripting. The tools run on the user's computer: in the Claude app, check the computer link (get_device_info) and tool-search "nextra" before concluding they are missing.
 ---
 
 # NextraAxisVM: AxisVM
 
-Seven tools. The engine guarantees correctness (node merging, catalog lookups, undo steps, per-line errors). You decide *what* and *where*. Units are always **m, kN, kNm** (displacements are reported in mm).
+Eight tools. The engine guarantees correctness (node merging, catalog lookups, undo steps, per-line errors). You decide *what* and *where*. Units are always **m, kN, kNm** (displacements are reported in mm).
 
 ## Step 0: connect first, every session
-The tools (`view`, `query`, `edit`, `run`, `undo`, `memory`, `ops`) run on the user's computer.
+The tools (`view`, `query`, `edit`, `run`, `undo`, `memory`, `ops`, `parametric`) run on the user's computer.
 1. **Check the computer link** in the Claude app: tool search `get_device_info` (or `device`, `remote-devices`) and call it. Skip this in local apps (Claude Code, Codex, ChatGPT Work).
 2. **Load the tools:** tool search `nextra` (names may be prefixed, e.g. `mcp__…nextra-axisvm…__query`).
 3. **First call:** `memory {action:'list'}`.
@@ -29,6 +29,10 @@ The session binds to one AxisVM. With several open, call `query {scope:'instance
 5. **Project facts go in the project note, not the preferences:** codes, consequence class, materials, loads chosen, decisions and open questions of THIS model: `memory {action:'save_project', section:'Decisions', text:'…'}`. `memory list` shows the note of the open model; it follows the model on save-as.
 
 ## Priority (always)
+0. **A new structure that is parametric or not fully decided → `parametric`** (`parametric.md`), on your own, without being asked for sliders: you write the logic once, they move sliders without you.
+   - They say parametric, sliders, variants, options, "play with", "try".
+   - Or sizes, counts or the shape are left open ("a truss girder", "a hall of about 30 m"): do not ask for each number. Choose good starting values, make the open ones sliders, and say so in one line.
+   - Not for: everything given exactly, one simple element, or a change to what is already there.
 1. **Model changes → `edit {ops}` shorthand** (`shorthand.md`, its "Use it / don't" list says what it covers). It handles members, surfaces, catalog sections and materials, local axes, supports, releases, loads (also partial, trapezoidal, point-on-member, temperature), load groups and automatic combinations, delete/set/select. **Batch:** put the whole model in one call (one undo step); repeats with `@ x=0:6:24 y=0,5` keep it short. `memory list` says whether the user turned the shorthand off (`shorthand: off`): then use `run`.
    **Area loads on a frame with no slab** ("1 kPa on the roof", "2 kN/m² on the floor"): put a load panel on each planar bay (`panel l1-l4`, one-way `panel l1-l4 oneway`, then `load Q p1 pz=-1`; `shorthand-more`) and let AxisVM carry it to the members. Do not work out line or point loads by hand unless the user prefers that (`memory list`: a preference such as `area loads: line loads` wins), or the bay is not planar / not closed: then use line loads from the tributary width and say so.
 2. **A library script fits → `run {lib:'name', args}`** (`query {scope:'library'}`).
@@ -68,5 +72,6 @@ Vibration and buckling: `edit {analyze:'vibration', analysis_case:'G', modes:6}`
 - `results.md`: the exact results call for each question (forces, shear, stresses / von Mises, reactions, line and surface supports, edge hinges, envelopes, the selection).
 - `design.md`: steel and timber design members and their settings, utilisation, RC (not built in yet).
 - `shorthand-more.md`: load groups and automatic combinations, member load positions, local axes, load panels (one- and two-way), and where to go for what the shorthand does not cover.
+- `parametric.md`: structures with sliders (`parametric`): the generator, keys, a page of your own (read before the first create)
 - `workflows.md`: recipes for a new model, checking an existing model, Rhino/DXF import, analysis and results, scripting.
 - `api/axisvm-com.md`: COM / PyAxisVM cheat sheet (ids, out-params, records, error codes).
