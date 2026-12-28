@@ -2,7 +2,7 @@
 sliders in Nextra Studio's window without any AI call.
 
 A module is a folder in %APPDATA%/NextraAxisVM/user/modules/<id>: module.json, generator.py, page.html (optional), thumb.jpg.
-While a slider moves AxisVM is not touched at all: `preview` only runs the generator and returns a picture. `commit` (Apply)
+While a slider moves AxisVM is not touched at all: `preview` only runs the generator and returns a picture. `commit` (Send, or Live)
 writes once, one AxisVM undo step, and only what differs. Elements are found by AxisVM's own UIDs (they survive moves, deletes,
 undo and saving; the numbers l3/n5 do not), kept per part key in the model file itself (SetAPIGlobalData):
  - same part, other place: its nodes move, so its loads, supports and releases stay, also those the person added;
@@ -21,7 +21,7 @@ import time
 import traceback
 import zlib
 
-from .core import NxError, num
+from .core import STATE, NxError, num
 from .modeldata import line_members
 
 TOL = 0.001
@@ -392,19 +392,15 @@ def picture(made):
         c = [(a[0] + dx * s, a[1] + dy * s, a[2] - 1.6 * s) for dx, dy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
         for i in range(4):
             add(tri, COLOURS["support"], a, c[i], c[(i + 1) % 4])
-    for l in made.loads.values():
-        q, on = l["q"], l["on"]
-        d = [sum(_f(q.get(k + x), 0) for k in "fqp") for x in "xyz"]
-        n = math.sqrt(sum(v * v for v in d))
-        if not n:
-            continue
-        o = made.parts[on]["pts"] if isinstance(on, str) else [on]
-        tips = [o[0], tuple((u + v) / 2 for u, v in zip(o[0], o[1])), o[1]] if len(o) == 2 else [tuple(sum(v) / len(o) for v in zip(*o))]
-        for a in tips:
-            b = tuple(a[i] - d[i] / n * 3 * s for i in range(3))
-            add(seg, COLOURS["load"], b, a)
+    from . import loadpic
+    k = loadpic.draw(made.loads.values(), made.parts, size, num)
+    if k.seg or k.tri:
+        seg[COLOURS["load"]], tri[COLOURS["load"]] = k.seg, k.tri
     f = lambda v: base64.b64encode(struct.pack("<%df" % len(v), *v)).decode("ascii")
-    return [{"color": c, "seg": f(seg.get(c, [])), "tri": f(tri.get(c, []))} for c in dict.fromkeys(list(tri) + list(seg))]
+    out = [{"color": c, "seg": f(seg.get(c, [])), "tri": f(tri.get(c, []))} for c in dict.fromkeys(list(tri) + list(seg))]
+    if k.band or k.tags:
+        out.append({"color": COLOURS["load"], "seg": "", "tri": f(k.band), "alpha": 0.2, "tags": k.tags})
+    return out
 
 
 # ------------------------------------------------------------------ the state in the model file
@@ -429,9 +425,9 @@ def _save_state(model, st):
 
 class Now:
     """the model as it is, with UIDs"""
-    def __init__(self, model):
+    def __init__(self, model, snap=None):
         from .modeldata import Snapshot
-        self.m, self.s = model, Snapshot(model, loads=False)
+        self.m, self.s = model, snap or Snapshot(model, loads=False)
         ids = lambda c, n: {int(u): i for i, u in enumerate(c.BulkGetUIDs(list(range(1, n)))[0], 1)} if n > 1 else {}
         self.node, self.line = ids(model.Nodes, len(self.s.nodes)), ids(model.Lines, len(self.s.lines))
         self.dom = ids(model.Domains, len(self.s.domains))
@@ -502,8 +498,9 @@ def mine(st, now):
     return best if score > 0 else None
 
 
-# ------------------------------------------------------------------ Apply
-def commit(s, m, made, vals, r, slider):
+# ------------------------------------------------------------------ write
+def commit(s, m, made, vals, r, slider, drag=None):
+    """drag: the name of the slider movement this write belongs to (undo.step): one undo step and one remembered run for all of it"""
     from . import comkit as k, edit, undo
     model = s.model
     if s.model.Nodes.Count < 0:
@@ -512,8 +509,8 @@ def commit(s, m, made, vals, r, slider):
     mods = st.setdefault("modules", {})
     stats = {"added": 0, "moved": 0, "changed": 0, "removed": 0}
     warn = []
-    with undo.step(s, "Nextra %s" % m.name, r, quiet=True, report=not slider) as cid:
-        now = Now(model)
+    with undo.step(s, "Nextra %s" % m.name, r, quiet=True, report=not slider, drag=drag) as cid:
+        now = Now(model, STATE.pop("before", None))
         old = mine(mods.get(m.id) or {}, now) or {"parts": {}, "supports": {}, "loads": {}, "nodes": {}, "combos": {}, "sw": {}}
         was = old["parts"]
         # 1. which parts are the same ones: their nodes can move
@@ -710,6 +707,10 @@ def commit(s, m, made, vals, r, slider):
                "nodes": nodes, "combos": made.combos, "sw": {c: [u for q in parts.values() if q["kind"] != "line" for u in q.get("l", ())] + [-q["d"] for q in parts.values() if q.get("d")]
                                                              for c, own in made.cases.items() if own}}
         runs = (mods.get(m.id) or {}).get("runs") or []
+        if drag:
+            run["drag"] = drag
+            if runs and runs[-1].get("drag") == drag:        # else one drag would push out the runs an undo goes back to
+                runs = runs[:-1]
         mods[m.id] = {"runs": (runs + [run])[-6:]}
         _save_state(model, st)
         stats["checkpoint"] = cid
@@ -1149,10 +1150,13 @@ def run(a, r):
             r.line("%s opened in the Studio window" % m.name if announce(s, {"id": m.id, "name": m.name, "open": True}) else "the window needs the newer NextraAxisVM add-on")
     elif act in ("preview", "commit", "set", "analyse"):
         notes, s = [], None
+        if a.d.get("drag"):
+            conn.ACTIVE["tool"] = None            # many small writes: Nexiy does not act each one out
         if act != "preview":
             s = conn.get()
         vals = values(m, a.get("values"), None if studio or act == "preview" else last_values(s.model, m)[0], notes)
-        a.get("model"), a.get("picture")
+        a.get("model")
+        seen, drag = a.get("picture") is not False, a.str("drag") or None
         made = generate(m, vals)
         if made.error:
             failed(r, made)
@@ -1161,12 +1165,17 @@ def run(a, r):
             return
         stats, warn, res = None, [], []
         if act != "preview":
-            stats, warn = commit(s, m, made, vals, r, True)
+            try:
+                stats, warn = commit(s, m, made, vals, r, True, drag)
+            except Exception as e:
+                if studio:
+                    r.studio = {"error": str(e), "values": vals, "undone": True}      # AxisVM is back where the drag began
+                raise
         if act == "analyse":
             res = results(s, r)
             made.info += short(res)
         if studio:
-            r.studio = {"values": vals, "info": made.info, "notes": made.notes + warn, "parts": len(made.parts), "ms": made.ms, "picture": picture(made), "changed": stats}
+            r.studio = {"values": vals, "info": made.info, "notes": made.notes + warn, "parts": len(made.parts), "ms": made.ms, "picture": picture(made) if seen else [], "changed": stats}
             return
         if stats:
             report(r, m, made, vals, stats, warn + notes)

@@ -145,18 +145,18 @@ function run(path, args, o = {}) {
     const l = launcher(path);
     const p = start(l.file, [...l.args, ...args], { env: o.env ?? accountEnv(), cwd: o.cwd ?? HOME, stdio: ["ignore", "pipe", "pipe"] });
     let out = "", err = "", timedOut = false;
-    const keep = (s, d) => (s + d).slice(-2e5);
+    const keep2 = (s, d) => (s + d).slice(-2e5);
     const feed2 = (d) => {
       if (o.onLine) {
         for (const x of d.split(/\r?\n/)) if (x.trim()) o.onLine(x.trim());
       }
     };
     p.stdout.setEncoding("utf8").on("data", (d) => {
-      out = keep(out, d);
+      out = keep2(out, d);
       feed2(d);
     });
     p.stderr.setEncoding("utf8").on("data", (d) => {
-      err = keep(err, d);
+      err = keep2(err, d);
       feed2(d);
     });
     const t = setTimeout(() => {
@@ -1556,8 +1556,9 @@ var saved = () => {
 };
 function remember(id, on) {
   const s = saved();
-  s.off = { ...s.off, [id]: !on };
-  s.checked = { ...s.checked, [id]: on };
+  keep({ ...s, off: { ...s.off, [id]: !on }, checked: { ...s.checked, [id]: on } });
+}
+function keep(s) {
   (0, import_node_fs5.mkdirSync)((0, import_node_path6.dirname)(saveFile()), { recursive: true });
   (0, import_node_fs5.writeFileSync)(saveFile(), JSON.stringify(s));
 }
@@ -1567,13 +1568,15 @@ var older2 = (a, b) => {
   return false;
 };
 var known = (id) => id in PKG;
+var ownExe = (id) => (WIN ? [`${id}.exe`, `${id}.cmd`] : [id]).map((n) => (0, import_node_path6.join)(ownDir(), "node_modules", ".bin", n)).find(import_node_fs5.existsSync);
+var program = (id) => saved().own?.[id] && ownExe(id) || which(id);
 function claudePath() {
-  const p = which("claude");
+  const p = program("claude");
   if (!p) throw new Told("Claude Code is not installed yet. Connect it under AI Connections.");
   return p;
 }
 function codexExe() {
-  const p = which("codex");
+  const p = program("codex");
   if (!p || /\.exe$/i.test(p) || !WIN) return p;
   const l = launcher(p);
   const script = l.args[0];
@@ -1800,9 +1803,10 @@ function plain(id, e) {
   return new Told(`${r.runtime} reported a problem.${said}`);
 }
 var newest2 = /* @__PURE__ */ new Map();
-async function newestOf(id) {
+async function newestOf(id, again = false) {
+  if (process.env.NEXTRA_NPM_FEED === "off") return void 0;
   const n = newest2.get(id);
-  if (n && Date.now() - n.at < 6 * 36e5) return n.version || void 0;
+  if (!again && n && Date.now() - n.at < 6 * 36e5) return n.version || void 0;
   let version = "";
   try {
     version = String((await (await fetch(`https://registry.npmjs.org/${PKG[id].pkg.replace("/", "%2F")}/latest`, { signal: AbortSignal.timeout(6e3) })).json()).version ?? "");
@@ -1815,7 +1819,7 @@ async function newestOf(id) {
 var ours = (p) => p.toLowerCase().startsWith(ownDir().toLowerCase());
 async function look(id) {
   if (id === "mistral" || id === "gemini") return lookOwn(id);
-  const p = known(id) ? which(id) : void 0;
+  const p = known(id) ? program(id) : void 0;
   if (!p) return { installed: false, signedIn: null, connected: false };
   const s = { installed: true, path: p, signedIn: null, connected: false };
   const ver = run(p, ["--version"], { ms: 3e4 }).then((r) => {
@@ -1844,7 +1848,7 @@ async function look(id) {
     }
   }
   await ver;
-  if (known(id) && s.version && ours(p)) {
+  if (known(id) && s.version) {
     const top = await newestOf(id);
     if (top && older2(s.version, top)) {
       s.newest = top;
@@ -1852,7 +1856,7 @@ async function look(id) {
     }
   }
   if (s.version && known(id) && older2(s.version, PKG[id].min)) {
-    s.problem = `This ${runtimeOf(id).runtime} (${s.version}) is too old. Update it, then check again.`;
+    s.problem = `This ${runtimeOf(id).runtime} (${s.version}) is too old. Press Try again to update it.`;
     return s;
   }
   const v = saved();
@@ -1891,7 +1895,7 @@ function runtimeStates(again) {
   return Object.fromEntries(RUNTIMES.map((r) => [r.id, { ...states[r.id] ?? { installed: false, signedIn: null, connected: false }, ...reading.has(r.id) ? { checking: true } : {} }]));
 }
 function codexMissing() {
-  const p = which("codex"), modules = (0, import_node_path6.join)(ownDir(), "node_modules");
+  const p = program("codex"), modules = (0, import_node_path6.join)(ownDir(), "node_modules");
   return !p || p.startsWith(modules) && !(0, import_node_fs5.existsSync)((0, import_node_path6.join)(modules, "@openai", `codex-${process.platform}-${process.arch}`));
 }
 var byHand = (file, args, win = WIN) => (win ? "& " : "") + [file, ...args].map((a) => /^[\w@%+=:,./-]+$/.test(a) && !(win && a.startsWith("@")) ? a : `'${a.replace(/'/g, win ? "''" : "'\\''")}'`).join(" ");
@@ -1901,9 +1905,16 @@ function whyFailed(text) {
   if (/ENOTFOUND|ETIMEDOUT|ECONN|EAI_AGAIN|ERR_SOCKET|network|proxy|certificate|CERT|E40[37]|E5\d\d|\b(403|407|50\d)\b/i.test(text)) return "network";
   return "other";
 }
+var npmCli = () => {
+  const d = (0, import_node_path6.dirname)(process.execPath);
+  return [(0, import_node_path6.join)(d, "node_modules", "npm", "bin", "npm-cli.js"), (0, import_node_path6.join)(d, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js")].find(import_node_fs5.existsSync);
+};
+function npmPrefix(id, p) {
+  const d = (0, import_node_path6.dirname)(p), [prefix, modules] = WIN ? [d, (0, import_node_path6.join)(d, "node_modules")] : [(0, import_node_path6.dirname)(d), (0, import_node_path6.join)((0, import_node_path6.dirname)(d), "lib", "node_modules")];
+  return (0, import_node_fs5.existsSync)((0, import_node_path6.join)(modules, PKG[id].pkg, "package.json")) ? prefix : void 0;
+}
 async function npmInstall(spec, c, scripts, before = NPM_BEFORE) {
-  const nodeDir = (0, import_node_path6.dirname)(process.execPath);
-  const cli = [(0, import_node_path6.join)(nodeDir, "node_modules", "npm", "bin", "npm-cli.js"), (0, import_node_path6.join)(nodeDir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js")].find(import_node_fs5.existsSync);
+  const cli = npmCli();
   if (!cli) throw new Told("npm was not found next to Node.js. Install Node.js again from nodejs.org.");
   const dir = ownDir(), claude = spec.startsWith(PKG.claude.pkg);
   const all = claude ? [spec] : [`${PKG.codex.pkg}@${PKG.codex.version}`, `${CODEX_ACP.pkg}@${CODEX_ACP.version}`];
@@ -1927,37 +1938,82 @@ async function npmInstall(spec, c, scripts, before = NPM_BEFORE) {
     throw new Told(`${said} "${short(r.err.split("\n").find((l) => /npm (error|ERR)/i.test(l)) ?? r.err, 220)}"`, h);
   }
 }
-var installCodex = (c) => npmInstall(`${PKG.codex.pkg}@${PKG.codex.version}`, c, true);
+var installCodex = async (c) => {
+  await installNewest("codex", c);
+};
+async function installNewest(id, c) {
+  const { pkg, version } = PKG[id], top = await newestOf(id, true);
+  if (top && older2(version, top)) {
+    try {
+      await npmInstall(`${pkg}@${top}`, c, true, (/* @__PURE__ */ new Date()).toISOString());
+      return top;
+    } catch (e) {
+      if (c.signal.aborted) throw e;
+      c.detail("The newest version could not be installed. Taking the one before.");
+    }
+  }
+  await npmInstall(`${pkg}@${version}`, c, true);
+  return version;
+}
+var beforeUpdate = { run: (_id) => {
+} };
+async function toNewest(id, c) {
+  const s = states[id], old = s.version, p = s.path, top = await newestOf(id, true), r = runtimeOf(id);
+  if (!old || !p || !top || !older2(old, top)) return "";
+  beforeUpdate.run(id);
+  if (!ours(p)) {
+    c.detail(`Updating your ${r.runtime}. This can take a few minutes.`);
+    const prefix = npmPrefix(id, p), npm = prefix && npmCli();
+    try {
+      await (npm ? run(process.execPath, [npm, "install", "-g", "--prefix", prefix, "--no-audit", "--no-fund", `${PKG[id].pkg}@${top}`], { ms: 10 * 6e4, signal: c.signal }) : run(p, ["update"], { ms: 10 * 6e4, signal: c.signal }));
+    } catch {
+    }
+    if (c.signal.aborted) return "";
+    const v = /\d+\.\d+\.\d+/.exec((await run(p, ["--version"], { ms: 3e4 }).catch(() => void 0))?.out ?? "")?.[0];
+    if (v && older2(old, v)) return old;
+    c.detail(`Your ${r.runtime} did not update itself. Getting a newer copy for Nextra; yours stays as it is.`);
+  }
+  await npmInstall(`${PKG[id].pkg}@${top}`, c, true, (/* @__PURE__ */ new Date()).toISOString());
+  if (!ours(p)) useOwn(id, true);
+  return old;
+}
+function useOwn(id, on) {
+  const s = saved();
+  keep({ ...s, own: { ...s.own, [id]: on } });
+}
+async function backTo(id, old, was, c) {
+  c.detail("The new version did not answer. Going back to the one before.");
+  if (was.path && !ours(was.path) && saved().own?.[id] && !was.own) useOwn(id, false);
+  else {
+    await npmInstall(`${PKG[id].pkg}@${old}`, { ...c, detail: () => {
+    } }, true, (/* @__PURE__ */ new Date()).toISOString());
+    if (was.path && !ours(was.path)) useOwn(id, true);
+  }
+  await refresh(id);
+}
 function updateRuntime(id) {
   const r = runtimeOf(id);
   if (!r || !known(id)) throw new Told("This account is updated together with Nextra.");
-  const pkg = PKG[id].pkg;
-  let old = "";
+  let old = "", was = { own: false };
   return startJob([
     ["install", `Update ${r.runtime}`, async (c) => {
       await refresh(id);
-      const s = states[id];
-      if (!s.update || !s.newest || !s.version) return `already the newest${s.version ? ` (${s.version})` : ""}`;
-      old = s.version;
-      await npmInstall(`${pkg}@${s.newest}`, c, true, (/* @__PURE__ */ new Date()).toISOString());
-      return `${old} to ${s.newest}`;
+      was = { path: states[id].path, own: !!saved().own?.[id] };
+      old = await toNewest(id, c);
+      await refresh(id);
+      const v = states[id].version;
+      return old ? `${old} to ${v}` : `already the newest${v ? ` (${v})` : ""}`;
     }],
     ["verify", "Check the connection", async (c) => {
       models.delete(id);
-      await refresh(id);
-      if (!states[id].connected) {
-        if (!old) return "not connected";
-      }
+      if (states[id].signedIn !== true || !states[id].connected && !old) return "not connected";
       try {
         const m = await probe(id, c.signal);
         return m.models.length ? `${m.models.length} models available` : "works";
       } catch (e) {
         if (!old || c.signal.aborted) throw e;
-        c.detail("The new version did not answer. Putting the old one back.");
-        await npmInstall(`${pkg}@${old}`, { ...c, detail: () => {
-        } }, true);
-        await refresh(id);
-        throw new Told(`The new version of ${r.runtime} did not work here, so ${old} was put back. You can go on as before.`);
+        await backTo(id, old, was, c);
+        throw new Told(`The new version of ${r.runtime} did not work here, so Nextra uses ${old} again. You can go on as before.`);
       }
     }]
   ]);
@@ -1967,13 +2023,14 @@ function connectRuntime(id) {
   if (!r) throw new Told("Unknown account.");
   if (r.blocked || !known(id) && id !== "mistral" && id !== "gemini") throw new Told(r.blocked ?? "This account cannot be connected yet.");
   const pin = known(id) ? PKG[id] : void 0;
+  let old = "", was = { own: false };
   return startJob([
     ["find", `Find ${r.runtime}`, async () => {
       await refresh(id);
       const s = states[id];
       return s.installed ? `found ${s.version ?? ""}`.trim() : "not installed yet";
     }],
-    ["install", `Install ${r.runtime} if needed`, async (c) => {
+    ["install", pin ? `Install ${r.runtime}, or update it` : `Install ${r.runtime} if needed`, async (c) => {
       const s = states[id];
       const did = [];
       if (!pin) {
@@ -1985,9 +2042,21 @@ function connectRuntime(id) {
         return did.join(", ") || "already there";
       }
       if (!s.installed || id === "codex" && codexMissing()) {
-        await npmInstall(`${pin.pkg}@${pin.version}`, c, true);
-        did.push("installed");
-      } else if (s.version && older2(s.version, pin.min)) throw new Told(s.problem ?? "Too old.");
+        did.push(`installed ${await installNewest(id, c)}`);
+      } else {
+        was = { path: s.path, own: !!saved().own?.[id] };
+        const tooOld = !!s.version && older2(s.version, pin.min);
+        try {
+          old = await toNewest(id, c);
+        } catch (e) {
+          if (tooOld || c.signal.aborted) throw e;
+          did.push(`${s.version} stays, the update did not work`);
+        }
+        if (old) {
+          await refresh(id);
+          did.push(`updated ${old} to ${states[id].version}`);
+        } else if (tooOld && !did.length) throw new Told(`This ${r.runtime} (${s.version}) is too old, and its newest version could not be asked for. Check the internet connection and try again.`);
+      }
       if (id === "codex" && !adapterScript()) {
         await npmInstall(`${CODEX_ACP.pkg}@${CODEX_ACP.version}`, c, false);
         did.push("connection added");
@@ -2005,7 +2074,7 @@ function connectRuntime(id) {
         if (!states[id].signedIn) throw new Told(states[id].problem ?? "The sign-in was not finished. Try again.");
         return "signed in";
       }
-      const p = which(id);
+      const p = known(id) ? program(id) : void 0;
       if (!p) throw new Told(`${r.runtime} was installed but cannot be found.`);
       const login = id === "claude" ? ["auth", "login", "--claudeai"] : ["login"];
       const x = await run(p, login, { ms: 10 * 6e4, signal: c.signal, onLine: (l) => {
@@ -2018,7 +2087,14 @@ function connectRuntime(id) {
       return "signed in";
     }],
     ["verify", "Check the connection and the Nextra tools", async (c) => {
-      const m = await probe(id, c.signal);
+      let m;
+      try {
+        m = await probe(id, c.signal);
+      } catch (e) {
+        if (!old || c.signal.aborted || older2(old, pin.min)) throw e;
+        await backTo(id, old, was, c);
+        m = await probe(id, c.signal);
+      }
       remember(id, true);
       const s = states[id];
       s.signedIn = true;
@@ -3481,9 +3557,7 @@ var ops = {
   },
   status: (a) => ({ runtimes: runtimeStates(!!a.refresh), apps: appStates(!!a.refresh), byok: litellm.state(), product: productState(), node: { version: process.version } }),
   connect: (a) => {
-    if (!a.update) return { job: connectRuntime(a.runtime) };
-    dropRuntime(a.runtime);
-    return { job: updateRuntime(a.runtime) };
+    return { job: a.update ? updateRuntime(a.runtime) : connectRuntime(a.runtime) };
   },
   job: (a) => jobState(a.job),
   "job.cancel": (a) => {
@@ -3533,6 +3607,7 @@ async function handle(line) {
     reply({ id: m.id, ok: false, error: short(e.message ?? String(e), 600) });
   }
 }
+beforeUpdate.run = dropRuntime;
 var leaving = false;
 function leave() {
   if (leaving) return;

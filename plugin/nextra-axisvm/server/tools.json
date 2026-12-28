@@ -439,7 +439,7 @@
   },
   {
     "name": "parametric",
-    "description": "A new structure with sliders in its own window. Use it when they want it parametric or in variants, and on your own when sizes, counts or shape are left open. You write the logic once; the sliders and Apply need no AI call. create: name, about, parameters, code (first read query {scope:'docs', filter:'parametric'}). code = Python `def generate(p):` in m and kN, calling beam(key, a, b, sec='IPE 300'), slab(key, points, t=0.2), support(key, point, 'pinned'), load(key, case, on, qz=-5), case, combo, info; p.span = the value; keys stay the same when a parameter changes. update: module + what changes. set: module + values, writes into AxisVM. analyse: the same, then linear results. open: shows the window. What the person added on a kept key stays.",
+    "description": "A new structure with sliders in its own window. Use it when they want it parametric or in variants, and on your own when sizes, counts or shape are left open. You write the logic once; the sliders need no AI call. create: name, about, parameters, code (first read query {scope:'docs', filter:'parametric'}). code = Python `def generate(p):` in m and kN, calling beam(key, a, b, sec='IPE 300'), slab(key, points, t=0.2), support(key, point, 'pinned'), load(key, case, on, qz=-5), case, combo, info; p.span = the value; keys stay the same when a parameter changes. update: module + what changes. set: module + values, writes into AxisVM. analyse: the same, then linear results. open: shows the window. What the person added on a kept key stays.",
     "inputSchema": {
       "type": "object",
       "properties": {

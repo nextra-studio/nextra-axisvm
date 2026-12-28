@@ -5,7 +5,7 @@ not when: everything is given exactly, it is one simple element, or it is a chan
 
 What they gave is the starting value; what they left open gets a sensible start and a slider. A number they fixed ("exactly 12 m") stays fixed in the code.
 
-You write a **module** once: parameters and a generator. A window shows a slider for each parameter and the picture; **Apply** writes it into AxisVM as one undo step. Neither needs a call from you. Do not build your own server, page or polling.
+You write a **module** once: parameters and a generator. A window shows a slider for each parameter and the picture; **Send to AxisVM** writes it into AxisVM as one undo step. With **Live** on, AxisVM follows the slider by itself (one movement is one undo step); click it again to stop. **Hide 3D** leaves only the sliders. None of this needs a call from you. Do not build your own server, page or polling.
 
 ```json
 {"action":"create","name":"Curved truss girder","about":"Plane girder with a curved top chord",

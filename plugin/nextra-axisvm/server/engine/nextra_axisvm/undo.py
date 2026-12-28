@@ -84,14 +84,23 @@ def analysed():
 
 
 @contextlib.contextmanager
-def step(s, label, r, quiet=False, report=True):
+def step(s, label, r, quiet=False, report=True, drag=None):
+    """drag: a slider in the hand writes many times under one name. Its first write saves the undo step, the next ones go into
+    the same one, as long as nobody else changed the model in between. A write that fails takes the whole drag back."""
     m = s.model
     before = Snapshot(m, loads=False)
-    _cps()                                  # the instance's numbering, also when another worker added checkpoints
-    n = STATE.get("cp_counter", 0) + 1
-    STATE["cp_counter"] = n
-    cid = "c%d" % n
-    m.SaveUndo("%s %s" % (label, cid))
+    cps = _cps()                            # the instance's numbering, also when another worker added checkpoints
+    last = cps[-1] if drag and cps else None
+    if last and (last.get("drag") != drag or last.get("analysed") or last["after"] != before.signature()):
+        last = None
+    if last:
+        cid = last["id"]
+    else:
+        n = STATE.get("cp_counter", 0) + 1
+        STATE["cp_counter"] = n
+        cid = "c%d" % n
+        m.SaveUndo("%s %s" % (label, cid))
+    STATE["before"] = before                # the caller's first look at the model: reading it twice costs time
     m.BeginUpdate()
     failed = False
     try:
@@ -107,6 +116,9 @@ def step(s, label, r, quiet=False, report=True):
         if failed:
             try:
                 m.Undo()            # atomic / crash: back to the state before this step
+                if last:
+                    _cps().remove(last)
+                    _save()
                 r.line("reverted (AxisVM undo)")
             except Exception:
                 r.line("WARNING: could not revert; check the model or press Ctrl+Z in AxisVM")
@@ -116,14 +128,20 @@ def step(s, label, r, quiet=False, report=True):
             except Exception:
                 pass
     after = Snapshot(m, loads=False)
+    if last:
+        last["after"] = after.signature()
+        last["empty"] = last["after"] == last["before"]
+        _save()
+        STATE["snap"] = after
+        return
     if after.signature() == before.signature():
         # nothing changed: drop the undo point by not recording a checkpoint (AxisVM keeps an empty undo entry)
-        _cps().append({"id": cid, "label": label, "before": before.signature(), "after": after.signature(), "empty": True})
+        _cps().append({"id": cid, "label": label, "before": before.signature(), "after": after.signature(), "empty": True, "drag": drag})
         _save()
         if report and not quiet:
             r.line("no change in geometry, elements, supports or loads (releases, stiffness, beta and links are not tracked)")
         return
-    _cps().append({"id": cid, "label": label, "before": before.signature(), "after": after.signature()})
+    _cps().append({"id": cid, "label": label, "before": before.signature(), "after": after.signature(), "drag": drag})
     _save()
     STATE["snap"] = after
     if report:
